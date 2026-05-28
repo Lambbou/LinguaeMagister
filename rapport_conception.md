@@ -16,6 +16,7 @@ graph TD
 ```
 
 ### (1) L'Interface de Lecture
+*   **Interface entièrement en latin :** L'intégralité de l'interface de l'application (boutons, formulaires, menus, messages) sera rédigée en langue latine (ex. : *Legere*, *Importare*, *Generare*, *Configuratio*), renforçant la dimension humaniste et immersive.
 *   **Structure à double volet :**
     *   **Bandeau latéral (gauche) :** Liste des textes disponibles indiquant leur titre, leur longueur (nombre de mots/lignes) et si des notes interlinéaires sont présentes (partiellement ou totalement).
     *   **Barre de menu supérieure :** Accès aux fonctionnalités globales (préférences, import de textes, génération) et bouton d'action directe pour activer/désactiver les traductions interlinéaires.
@@ -35,9 +36,10 @@ graph TD
 *   **Import simple :** Chargement d'un fichier `.txt` brut contenant le texte en langue originale.
 *   **Génération par IA (ex. Gemini) :** Formulaire simplifié où l'utilisateur saisit :
     *   Une description textuelle (ex. : *"Une fable d'Ésope simplifiée sur un lion et un rat"*).
-    *   La langue d'origine (grec ancien, latin, etc.).
-    *   L'option d'ajouter des gloses interlinéaires et leur langue (ex. : français).
+    *   La langue d'origine (par défaut **grec ancien**, modifiable).
+    *   L'option d'ajouter des gloses interlinéaires et leur langue (par défaut **latin**, modifiable).
 *   **Enrichissement a posteriori :** Pour un texte existant dépourvu de gloses, possibilité de demander à l'LLM de générer les notes interlinéaires associées.
+
 
 ---
 
@@ -304,6 +306,8 @@ Afin de valider la conception avant le développement complet, nous préconisons
 1.  **Validation typographique :** Création d'une maquette HTML/CSS statique de test avec des textes complexes en grec polytonique (ex: Homère ou Platon avec esprits/accents) et en latin pour s'assurer que les polices *Cardo* et *EB Garamond* se chargent correctement et que l'alignement vertical mot-glose est stable.
 2.  **Maquette API Gemini :** Un script de test en Node.js pour valider que Gemini retourne des données conformes au JSON Schema sans erreurs structurelles.
 3.  **Validation de la persistance :** Initialisation d'un fichier SQLite local de test pour valider les opérations de lecture/écriture des objets JSON imbriqués.
+4.  **Documentation d'installation et d'utilisation :** Rédaction d'un guide complet et très clair reprenant les prérequis (Node.js, clé API Gemini), la procédure d'installation (`npm install`) et de démarrage, ainsi que le manuel d'utilisation de l'interface en latin.
 
 ---
 *Rapport rédigé par Antigravity pour le projet LinguaeMagister.*
+
