@@ -2,6 +2,8 @@
 
 *Lectio litterarum antiquarum cum glosis interlinearibus.*
 
+![Interface principale de Linguae Magister](LinguaeMagisterUI.png "Linguae Magister")
+
 **Linguae Magister** est une application web moderne (Next.js / SQLite) conçue pour les apprenants de langues anciennes (grec ancien et latin). Elle permet de lire des textes littéraires avec des traductions interlinéaires mot-à-mot dynamiques, d'importer de nouveaux textes et d'utiliser l'intelligence artificielle (Gemini 2.5) pour générer des textes ou des gloses d'apprentissage.
 
 ---

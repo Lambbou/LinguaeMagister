@@ -67,11 +67,14 @@ export default function Home() {
   const [isGenerateOpen, setIsGenerateOpen] = useState<boolean>(false);
 
   // Import form state
+  const [importMode, setImportMode] = useState<'raw' | 'json'>('raw');
   const [importTitle, setImportTitle] = useState<string>('');
   const [importAuthor, setImportAuthor] = useState<string>('');
   const [importSourceLang, setImportSourceLang] = useState<string>('grc');
   const [importTargetLang, setImportTargetLang] = useState<string>('lat');
   const [importRawText, setImportRawText] = useState<string>('');
+  const [importJsonFile, setImportJsonFile] = useState<File | null>(null);
+  const [importJsonError, setImportJsonError] = useState<string | null>(null);
 
   // Generate form state
   const [generatePrompt, setGeneratePrompt] = useState<string>('');
@@ -136,6 +139,15 @@ export default function Home() {
     fetchTexts();
   }, []);
 
+  // Reset import modal state on close
+  useEffect(() => {
+    if (!isImportOpen) {
+      setImportJsonFile(null);
+      setImportJsonError(null);
+      setImportMode('raw');
+    }
+  }, [isImportOpen]);
+
   // Handle Text Deletion
   const handleDeleteText = async (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -156,38 +168,111 @@ export default function Home() {
     }
   };
 
+  // Handle JSON File selection
+  const handleJsonFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setImportJsonError(null);
+    const file = e.target.files?.[0];
+    if (!file) {
+      setImportJsonFile(null);
+      return;
+    }
+    if (file.type !== 'application/json' && !file.name.endsWith('.json')) {
+      setImportJsonError("Fasciculus non est formati JSON (.json).");
+      setImportJsonFile(null);
+      return;
+    }
+    setImportJsonFile(file);
+  };
+
   // Handle Text Import
   const handleImportSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!importTitle.trim() || !importRawText.trim()) return;
+    
+    if (importMode === 'raw') {
+      if (!importTitle.trim() || !importRawText.trim()) return;
 
-    setIsImporting(true);
-    try {
-      const res = await fetch('/api/texts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title: importTitle,
-          author: importAuthor,
-          sourceLanguage: importSourceLang,
-          targetLanguage: importTargetLang,
-          rawText: importRawText
-        })
-      });
-      const data = await res.json();
-      if (data.success) {
-        setIsImportOpen(false);
-        // Clear fields
-        setImportTitle('');
-        setImportAuthor('');
-        setImportRawText('');
-        fetchTexts();
-        fetchTextDetails(data.text.id);
+      setIsImporting(true);
+      try {
+        const res = await fetch('/api/texts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            title: importTitle,
+            author: importAuthor,
+            sourceLanguage: importSourceLang,
+            targetLanguage: importTargetLang,
+            rawText: importRawText
+          })
+        });
+        const data = await res.json();
+        if (data.success) {
+          setIsImportOpen(false);
+          // Clear fields
+          setImportTitle('');
+          setImportAuthor('');
+          setImportRawText('');
+          fetchTexts();
+          fetchTextDetails(data.text.id);
+        }
+      } catch (e) {
+        console.error("Import failed:", e);
+      } finally {
+        setIsImporting(false);
       }
-    } catch (e) {
-      console.error("Import failed:", e);
-    } finally {
-      setIsImporting(false);
+    } else {
+      // JSON mode
+      if (!importJsonFile) {
+        setImportJsonError("Fasciculus deligendus est.");
+        return;
+      }
+
+      setIsImporting(true);
+      setImportJsonError(null);
+      try {
+        const fileReader = new FileReader();
+        fileReader.onload = async (event) => {
+          try {
+            const rawContent = event.target?.result as string;
+            const parsed = JSON.parse(rawContent);
+            
+            // Validate parsed data
+            if (!parsed.content) {
+              setImportJsonError("Tabula JSON invalida: deest 'content'.");
+              setIsImporting(false);
+              return;
+            }
+
+            const res = await fetch('/api/texts', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(parsed)
+            });
+            const data = await res.json();
+            if (data.success) {
+              setIsImportOpen(false);
+              setImportJsonFile(null);
+              fetchTexts();
+              fetchTextDetails(data.text.id);
+            } else {
+              setImportJsonError(data.error || "Errore importandi tabulam JSON.");
+            }
+          } catch (jsonErr) {
+            console.error("JSON parsing error:", jsonErr);
+            setImportJsonError("Fasciculus non potuit ut JSON legi.");
+          } finally {
+            setIsImporting(false);
+          }
+        };
+        fileReader.onerror = () => {
+          setImportJsonError("Errore legendi fasciculum.");
+          setIsImporting(false);
+        };
+        fileReader.readAsText(importJsonFile);
+      } catch (err: any) {
+        console.error("File reading failed:", err);
+        setImportJsonError(err.message || "Errore legendi fasciculum.");
+        setIsImporting(false);
+      }
     }
   };
 
@@ -414,71 +499,148 @@ export default function Home() {
             <form onSubmit={handleImportSubmit}>
               <div className="modal-body">
                 <div className="form-group">
-                  <label className="form-label">Titulus</label>
-                  <input 
-                    type="text" 
-                    className="form-input" 
-                    value={importTitle}
-                    onChange={(e) => setImportTitle(e.target.value)}
-                    required
-                    placeholder="Ex. De Bello Gallico"
-                  />
-                </div>
-                
-                <div className="form-group">
-                  <label className="form-label">Auctor</label>
-                  <input 
-                    type="text" 
-                    className="form-input" 
-                    value={importAuthor}
-                    onChange={(e) => setImportAuthor(e.target.value)}
-                    placeholder="Ex. Iulius Caesar"
-                  />
-                </div>
-
-                <div style={{ display: 'flex', gap: '1rem' }}>
-                  <div className="form-group" style={{ flex: 1 }}>
-                    <label className="form-label">Lingua Originalis</label>
-                    <select 
-                      className="form-select"
-                      value={importSourceLang}
-                      onChange={(e) => setImportSourceLang(e.target.value)}
+                  <label className="form-label">Modus Importandi</label>
+                  <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1.25rem' }}>
+                    <button
+                      type="button"
+                      className={`btn ${importMode === 'raw' ? 'btn-primary' : ''}`}
+                      onClick={() => setImportMode('raw')}
+                      style={{ flex: 1, justifyContent: 'center' }}
                     >
-                      <option value="grc">Lingua Graeca</option>
-                      <option value="lat">Lingua Latina</option>
-                    </select>
-                  </div>
-                  <div className="form-group" style={{ flex: 1 }}>
-                    <label className="form-label">Lingua Glossarum</label>
-                    <select 
-                      className="form-select"
-                      value={importTargetLang}
-                      onChange={(e) => setImportTargetLang(e.target.value)}
+                      Textus Crudus
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn ${importMode === 'json' ? 'btn-primary' : ''}`}
+                      onClick={() => setImportMode('json')}
+                      style={{ flex: 1, justifyContent: 'center' }}
                     >
-                      <option value="lat">Lingua Latina</option>
-                      <option value="fra">Français</option>
-                      <option value="eng">English</option>
-                    </select>
+                      Fasciculus JSON
+                    </button>
                   </div>
                 </div>
 
-                <div className="form-group">
-                  <label className="form-label">Contenta Textus</label>
-                  <textarea 
-                    className="form-textarea" 
-                    value={importRawText}
-                    onChange={(e) => setImportRawText(e.target.value)}
-                    required
-                    placeholder="Scribe vel crusta textum hic..."
-                  />
-                </div>
+                {importMode === 'raw' ? (
+                  <>
+                    <div className="form-group">
+                      <label className="form-label">Titulus</label>
+                      <input 
+                        type="text" 
+                        className="form-input" 
+                        value={importTitle}
+                        onChange={(e) => setImportTitle(e.target.value)}
+                        required
+                        placeholder="Ex. De Bello Gallico"
+                      />
+                    </div>
+                    
+                    <div className="form-group">
+                      <label className="form-label">Auctor</label>
+                      <input 
+                        type="text" 
+                        className="form-input" 
+                        value={importAuthor}
+                        onChange={(e) => setImportAuthor(e.target.value)}
+                        placeholder="Ex. Iulius Caesar"
+                      />
+                    </div>
+
+                    <div style={{ display: 'flex', gap: '1rem' }}>
+                      <div className="form-group" style={{ flex: 1 }}>
+                        <label className="form-label">Lingua Originalis</label>
+                        <select 
+                          className="form-select"
+                          value={importSourceLang}
+                          onChange={(e) => setImportSourceLang(e.target.value)}
+                        >
+                          <option value="grc">Lingua Graeca</option>
+                          <option value="lat">Lingua Latina</option>
+                        </select>
+                      </div>
+                      <div className="form-group" style={{ flex: 1 }}>
+                        <label className="form-label">Lingua Glossarum</label>
+                        <select 
+                          className="form-select"
+                          value={importTargetLang}
+                          onChange={(e) => setImportTargetLang(e.target.value)}
+                        >
+                          <option value="lat">Lingua Latina</option>
+                          <option value="fra">Français</option>
+                          <option value="eng">English</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="form-group">
+                      <label className="form-label">Contenta Textus</label>
+                      <textarea 
+                        className="form-textarea" 
+                        value={importRawText}
+                        onChange={(e) => setImportRawText(e.target.value)}
+                        required
+                        placeholder="Scribe vel crusta textum hic..."
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <div className="form-group">
+                    <label className="form-label">Fasciculus JSON</label>
+                    <input
+                      type="file"
+                      accept=".json"
+                      className="form-input"
+                      onChange={handleJsonFileChange}
+                      style={{ display: 'none' }}
+                      id="json-file-input"
+                    />
+                    <label
+                      htmlFor="json-file-input"
+                      className="btn"
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        border: '2px dashed var(--border-color)',
+                        borderRadius: '8px',
+                        padding: '2rem 1.5rem',
+                        cursor: 'pointer',
+                        backgroundColor: 'var(--bg-main)',
+                        textAlign: 'center',
+                        width: '100%',
+                        minHeight: '140px'
+                      }}
+                    >
+                      <FileText size={32} style={{ color: 'var(--text-muted)', marginBottom: '0.5rem' }} />
+                      <span style={{ fontWeight: 600 }}>Fasciculum JSON elige</span>
+                      <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
+                        Formatum patrium Linguae Magister (.json)
+                      </span>
+                    </label>
+                    {importJsonFile && (
+                      <div style={{ marginTop: '0.75rem', fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--text-main)' }}>
+                        <FileText size={16} style={{ color: 'var(--accent)' }} />
+                        <span><strong>Fasciculus delectus:</strong> {importJsonFile.name}</span>
+                      </div>
+                    )}
+                    {importJsonError && (
+                      <div style={{ marginTop: '0.5rem', fontSize: '0.8rem', color: 'var(--text-gloss)', fontWeight: 500 }}>
+                        ⚠️ {importJsonError}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="modal-footer">
                 <button type="button" className="btn" onClick={() => setIsImportOpen(false)}>
                   Dimittere
                 </button>
-                <button type="submit" className="btn btn-primary" disabled={isImporting}>
+                <button 
+                  type="submit" 
+                  className="btn btn-primary" 
+                  disabled={isImporting || (importMode === 'json' && !importJsonFile)}
+                >
                   {isImporting ? <Loader2 className="animate-spin" size={14} /> : null}
                   <span>Servare</span>
                 </button>
