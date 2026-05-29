@@ -1,0 +1,261 @@
+import fs from 'fs';
+import path from 'path';
+
+// Define the interface for a stored text
+export interface TextItem {
+  id: string;
+  title: string;
+  author: string;
+  sourceLanguage: string;
+  targetLanguage: string;
+  hasInterlinear: boolean;
+  wordCount: number;
+  content: string; // JSON string representing the paragraphs and tokens
+}
+
+let dbInstance: any = null;
+let useJsonFallback = false;
+
+const JSON_DB_DIR = path.join(process.cwd(), 'data', 'texts');
+
+// Helper to ensure JSON directory exists
+function ensureJsonDir() {
+  if (!fs.existsSync(JSON_DB_DIR)) {
+    fs.mkdirSync(JSON_DB_DIR, { recursive: true });
+  }
+}
+
+// Attempt to load better-sqlite3
+try {
+  const Database = require('better-sqlite3');
+  const dbPath = path.join(process.cwd(), 'database.db');
+  dbInstance = new Database(dbPath);
+  
+  // Create table if it doesn't exist
+  dbInstance.exec(`
+    CREATE TABLE IF NOT EXISTS texts (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      author TEXT,
+      sourceLanguage TEXT NOT NULL,
+      targetLanguage TEXT,
+      hasInterlinear INTEGER DEFAULT 0,
+      wordCount INTEGER DEFAULT 0,
+      content TEXT NOT NULL
+    );
+  `);
+  console.log("Successfully initialized SQLite database.");
+} catch (error) {
+  console.warn("better-sqlite3 not available. Falling back to JSON file-system database.");
+  useJsonFallback = true;
+  ensureJsonDir();
+}
+
+// Database operations
+export const db = {
+  // Get all texts (metadata only, or full)
+  getAllTexts: async (): Promise<TextItem[]> => {
+    if (!useJsonFallback && dbInstance) {
+      try {
+        const stmt = dbInstance.prepare('SELECT id, title, author, sourceLanguage, targetLanguage, hasInterlinear, wordCount FROM texts');
+        const rows = stmt.all();
+        return rows.map((row: any) => ({
+          ...row,
+          hasInterlinear: !!row.hasInterlinear,
+          content: '' // Don't return full content for listing
+        }));
+      } catch (err) {
+        console.error("SQLite query failed, falling back to JSON:", err);
+      }
+    }
+
+    // JSON fallback
+    ensureJsonDir();
+    const files = fs.readdirSync(JSON_DB_DIR);
+    const texts: TextItem[] = [];
+    for (const file of files) {
+      if (file.endsWith('.json')) {
+        try {
+          const filePath = path.join(JSON_DB_DIR, file);
+          const raw = fs.readFileSync(filePath, 'utf-8');
+          const data = JSON.parse(raw);
+          texts.push({
+            id: data.id,
+            title: data.title || 'Untitled',
+            author: data.author || 'Unknown',
+            sourceLanguage: data.sourceLanguage || 'grc',
+            targetLanguage: data.targetLanguage || 'lat',
+            hasInterlinear: !!data.hasInterlinear,
+            wordCount: data.wordCount || 0,
+            content: '' // Don't return full content for listing
+          });
+        } catch (e) {
+          console.error(`Error reading text file ${file}:`, e);
+        }
+      }
+    }
+    return texts;
+  },
+
+  // Get a single text by ID
+  getTextById: async (id: string): Promise<TextItem | null> => {
+    if (!useJsonFallback && dbInstance) {
+      try {
+        const stmt = dbInstance.prepare('SELECT * FROM texts WHERE id = ?');
+        const row = stmt.get(id);
+        if (row) {
+          return {
+            ...row,
+            hasInterlinear: !!row.hasInterlinear
+          };
+        }
+        return null;
+      } catch (err) {
+        console.error("SQLite query failed, falling back to JSON:", err);
+      }
+    }
+
+    // JSON fallback
+    ensureJsonDir();
+    const filePath = path.join(JSON_DB_DIR, `${id}.json`);
+    if (fs.existsSync(filePath)) {
+      try {
+        const raw = fs.readFileSync(filePath, 'utf-8');
+        const data = JSON.parse(raw);
+        return {
+          id: data.id,
+          title: data.title,
+          author: data.author,
+          sourceLanguage: data.sourceLanguage,
+          targetLanguage: data.targetLanguage,
+          hasInterlinear: !!data.hasInterlinear,
+          wordCount: data.wordCount || 0,
+          content: typeof data.content === 'string' ? data.content : JSON.stringify(data.content)
+        };
+      } catch (e) {
+        console.error(`Error reading text file ${id}.json:`, e);
+      }
+    }
+    return null;
+  },
+
+  // Insert or update a text
+  saveText: async (text: TextItem): Promise<boolean> => {
+    if (!useJsonFallback && dbInstance) {
+      try {
+        const stmt = dbInstance.prepare(`
+          INSERT INTO texts (id, title, author, sourceLanguage, targetLanguage, hasInterlinear, wordCount, content)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(id) DO UPDATE SET
+            title = excluded.title,
+            author = excluded.author,
+            sourceLanguage = excluded.sourceLanguage,
+            targetLanguage = excluded.targetLanguage,
+            hasInterlinear = excluded.hasInterlinear,
+            wordCount = excluded.wordCount,
+            content = excluded.content
+        `);
+        stmt.run(
+          text.id,
+          text.title,
+          text.author,
+          text.sourceLanguage,
+          text.targetLanguage,
+          text.hasInterlinear ? 1 : 0,
+          text.wordCount,
+          text.content
+        );
+        return true;
+      } catch (err) {
+        console.error("SQLite insert failed, falling back to JSON:", err);
+      }
+    }
+
+    // JSON fallback
+    ensureJsonDir();
+    const filePath = path.join(JSON_DB_DIR, `${text.id}.json`);
+    try {
+      const dataToSave = {
+        ...text,
+        content: typeof text.content === 'string' ? JSON.parse(text.content) : text.content
+      };
+      fs.writeFileSync(filePath, JSON.stringify(dataToSave, null, 2), 'utf-8');
+      return true;
+    } catch (e) {
+      console.error(`Error saving text file ${text.id}.json:`, e);
+      return false;
+    }
+  },
+
+  // Delete a text
+  deleteText: async (id: string): Promise<boolean> => {
+    if (!useJsonFallback && dbInstance) {
+      try {
+        const stmt = dbInstance.prepare('DELETE FROM texts WHERE id = ?');
+        stmt.run(id);
+        return true;
+      } catch (err) {
+        console.error("SQLite delete failed, falling back to JSON:", err);
+      }
+    }
+
+    // JSON fallback
+    ensureJsonDir();
+    const filePath = path.join(JSON_DB_DIR, `${id}.json`);
+    if (fs.existsSync(filePath)) {
+      try {
+        fs.unlinkSync(filePath);
+        return true;
+      } catch (e) {
+        console.error(`Error deleting text file ${id}.json:`, e);
+        return false;
+      }
+    }
+    return false;
+  }
+};
+
+// Automatic seeding on initialization if empty
+async function seedDatabaseIfEmpty() {
+  try {
+    const texts = await db.getAllTexts();
+    if (texts.length === 0) {
+      const seedPath = path.join(process.cwd(), 'De_Oratore_1.json');
+      if (fs.existsSync(seedPath)) {
+        const rawSeed = fs.readFileSync(seedPath, 'utf-8');
+        const seedData = JSON.parse(rawSeed);
+        
+        let wordCount = 0;
+        if (Array.isArray(seedData.content)) {
+          seedData.content.forEach((para: any) => {
+            if (Array.isArray(para.tokens)) {
+              para.tokens.forEach((tok: any) => {
+                if (tok.w) wordCount++;
+              });
+            }
+          });
+        }
+
+        const seedText: TextItem = {
+          id: 'cicero-de-oratore-1',
+          title: seedData.title || 'De Oratore (I, 1-12)',
+          author: seedData.author || 'Cicero',
+          sourceLanguage: seedData.sourceLanguage || 'Latin',
+          targetLanguage: seedData.targetLanguage || 'French',
+          hasInterlinear: seedData.hasInterlinear !== undefined ? seedData.hasInterlinear : true,
+          wordCount: wordCount,
+          content: JSON.stringify(seedData.content)
+        };
+
+        await db.saveText(seedText);
+        console.log("Database seeded automatically with De Oratore.");
+      }
+    }
+  } catch (e) {
+    console.error("Seeding check failed:", e);
+  }
+}
+
+// Trigger check
+seedDatabaseIfEmpty();
+
