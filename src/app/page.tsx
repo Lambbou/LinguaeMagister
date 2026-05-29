@@ -11,7 +11,11 @@ import {
   FileText, 
   Languages,
   X,
-  Loader2
+  Loader2,
+  Pencil,
+  GitMerge,
+  ArrowUp,
+  ArrowDown
 } from 'lucide-react';
 
 interface TextItem {
@@ -65,6 +69,23 @@ export default function Home() {
   // Modals state
   const [isImportOpen, setIsImportOpen] = useState<boolean>(false);
   const [isGenerateOpen, setIsGenerateOpen] = useState<boolean>(false);
+  const [isEditOpen, setIsEditOpen] = useState<boolean>(false);
+  const [isSavingEdit, setIsSavingEdit] = useState<boolean>(false);
+  const [editingTextId, setEditingTextId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState<string>('');
+  const [editAuthor, setEditAuthor] = useState<string>('');
+
+  // Merge form state
+  const [isMergeOpen, setIsMergeOpen] = useState<boolean>(false);
+  const [isMerging, setIsMerging] = useState<boolean>(false);
+  const [mergeSelectedIds, setMergeSelectedIds] = useState<string[]>([]);
+  const [mergeTitle, setMergeTitle] = useState<string>('');
+  const [mergeAuthor, setMergeAuthor] = useState<string>('');
+  const [useFirstTextMeta, setUseFirstTextMeta] = useState<boolean>(true);
+  const [mergeError, setMergeError] = useState<string | null>(null);
+
+  // Continuation generation state
+  const [isGeneratingContinuation, setIsGeneratingContinuation] = useState<boolean>(false);
 
   // Import form state
   const [importMode, setImportMode] = useState<'raw' | 'json'>('raw');
@@ -147,6 +168,166 @@ export default function Home() {
       setImportMode('raw');
     }
   }, [isImportOpen]);
+
+  // Reset edit modal state on close
+  useEffect(() => {
+    if (!isEditOpen) {
+      setEditingTextId(null);
+      setEditTitle('');
+      setEditAuthor('');
+      setIsSavingEdit(false);
+    }
+  }, [isEditOpen]);
+
+  // Reset merge modal state on close
+  useEffect(() => {
+    if (!isMergeOpen) {
+      setMergeSelectedIds([]);
+      setMergeTitle('');
+      setMergeAuthor('');
+      setUseFirstTextMeta(true);
+      setMergeError(null);
+      setIsMerging(false);
+    }
+  }, [isMergeOpen]);
+
+  // Auto-fill merge metadata from first selected text if option is checked
+  useEffect(() => {
+    if (useFirstTextMeta && mergeSelectedIds.length > 0) {
+      const firstText = texts.find(t => t.id === mergeSelectedIds[0]);
+      if (firstText) {
+        setMergeTitle(firstText.title);
+        setMergeAuthor(firstText.author || 'Incertus');
+      }
+    } else if (useFirstTextMeta && mergeSelectedIds.length === 0) {
+      setMergeTitle('');
+      setMergeAuthor('');
+    }
+  }, [useFirstTextMeta, mergeSelectedIds, texts]);
+
+  // Reorder merge items
+  const moveMergeItem = (index: number, direction: 'up' | 'down') => {
+    const newOrder = [...mergeSelectedIds];
+    if (direction === 'up' && index > 0) {
+      const temp = newOrder[index];
+      newOrder[index] = newOrder[index - 1];
+      newOrder[index - 1] = temp;
+    } else if (direction === 'down' && index < newOrder.length - 1) {
+      const temp = newOrder[index];
+      newOrder[index] = newOrder[index + 1];
+      newOrder[index + 1] = temp;
+    }
+    setMergeSelectedIds(newOrder);
+  };
+
+  const handleEditClick = (text: TextItem, e: React.MouseEvent) => {
+    e.stopPropagation();
+    setEditingTextId(text.id);
+    setEditTitle(text.title);
+    setEditAuthor(text.author || '');
+    setIsEditOpen(true);
+  };
+
+  const handleEditSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingTextId || !editTitle.trim()) return;
+
+    setIsSavingEdit(true);
+    try {
+      const res = await fetch(`/api/texts/${editingTextId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: editTitle,
+          author: editAuthor
+        })
+      });
+      const data = await res.json();
+      if (data.success) {
+        setIsEditOpen(false);
+        fetchTexts();
+        if (selectedText?.id === editingTextId) {
+          fetchTextDetails(editingTextId);
+        }
+      } else {
+        alert("Errore emendandi: " + data.error);
+      }
+    } catch (err) {
+      console.error("Edit failed:", err);
+      alert("Emendatio fefellit.");
+    } finally {
+      setIsSavingEdit(false);
+    }
+  };
+
+  const handleMergeCheckboxChange = (id: string, checked: boolean) => {
+    if (checked) {
+      setMergeSelectedIds(prev => [...prev, id]);
+    } else {
+      setMergeSelectedIds(prev => prev.filter(x => x !== id));
+    }
+  };
+
+  const handleMergeSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (mergeSelectedIds.length < 2) {
+      setMergeError("Duos vel plures textus eligere debes.");
+      return;
+    }
+
+    setIsMerging(true);
+    setMergeError(null);
+    try {
+      const res = await fetch('/api/texts/merge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ids: mergeSelectedIds,
+          title: mergeTitle,
+          author: mergeAuthor
+        })
+      });
+      const data = await res.json();
+      if (data.success) {
+        setIsMergeOpen(false);
+        fetchTexts();
+        fetchTextDetails(data.text.id);
+      } else {
+        setMergeError(data.error || "Errore fusionis.");
+      }
+    } catch (err: any) {
+      console.error("Merge failed:", err);
+      setMergeError(err.message || "Fusio fefellit.");
+    } finally {
+      setIsMerging(false);
+    }
+  };
+
+  const handleGenerateContinuation = async () => {
+    if (!selectedText) return;
+    setIsGeneratingContinuation(true);
+    try {
+      const res = await fetch('/api/generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          continueTextId: selectedText.id
+        })
+      });
+      const data = await res.json();
+      if (data.success) {
+        fetchTexts();
+        fetchTextDetails(selectedText.id);
+      } else {
+        alert("Errore generandi sequentia: " + data.error);
+      }
+    } catch (err) {
+      console.error("Continuation generation failed:", err);
+      alert("Generatio sequentiarum fefellit.");
+    } finally {
+      setIsGeneratingContinuation(false);
+    }
+  };
 
   // Handle Text Deletion
   const handleDeleteText = async (id: string, e: React.MouseEvent) => {
@@ -377,13 +558,22 @@ export default function Home() {
                       <span className="badge badge-interlinear">Interlinearia</span>
                     )}
                   </div>
-                  <button 
-                    className="text-muted hover:text-red-600 transition" 
-                    onClick={(e) => handleDeleteText(t.id, e)}
-                    title="Delere"
-                  >
-                    <Trash2 size={14} />
-                  </button>
+                  <div className="flex gap-2">
+                    <button 
+                      className="text-muted hover:text-accent transition" 
+                      onClick={(e) => handleEditClick(t, e)}
+                      title="Emendare"
+                    >
+                      <Pencil size={14} />
+                    </button>
+                    <button 
+                      className="text-muted hover:text-red-600 transition" 
+                      onClick={(e) => handleDeleteText(t.id, e)}
+                      title="Delere"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
                 </div>
               </div>
             ))
@@ -410,6 +600,13 @@ export default function Home() {
             >
               <Sparkles size={16} />
               <span>Generare Novum</span>
+            </button>
+            <button 
+              className="btn btn-primary" 
+              onClick={() => setIsMergeOpen(true)}
+            >
+              <GitMerge size={16} />
+              <span>Fondere Textus</span>
             </button>
           </div>
 
@@ -473,6 +670,21 @@ export default function Home() {
                     })}
                   </p>
                 ))}
+              </div>
+
+              <div style={{ marginTop: '3rem', borderTop: '1px solid var(--border-color)', paddingTop: '1.5rem', display: 'flex', justifyContent: 'center' }}>
+                <button
+                  className="btn btn-primary"
+                  onClick={handleGenerateContinuation}
+                  disabled={isGeneratingContinuation}
+                >
+                  {isGeneratingContinuation ? (
+                    <Loader2 className="animate-spin" size={16} />
+                  ) : (
+                    <Sparkles size={16} />
+                  )}
+                  <span>{isGeneratingContinuation ? 'Sequentia generantur...' : 'Generare sequentia'}</span>
+                </button>
               </div>
             </article>
           ) : (
@@ -721,6 +933,203 @@ export default function Home() {
                 <button type="submit" className="btn btn-primary" disabled={isGenerating}>
                   {isGenerating ? <Loader2 className="animate-spin" size={14} /> : null}
                   <span>Generare</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal - Emendare Textum */}
+      {isEditOpen && (
+        <div className="modal-overlay">
+          <div className="modal-content">
+            <div className="modal-header">
+              <h3 className="modal-title">Emendare Textum</h3>
+              <button className="modal-close" onClick={() => setIsEditOpen(false)}>
+                <X size={20} />
+              </button>
+            </div>
+            
+            <form onSubmit={handleEditSubmit}>
+              <div className="modal-body">
+                <div className="form-group">
+                  <label className="form-label">Titulus</label>
+                  <input 
+                    type="text" 
+                    className="form-input" 
+                    value={editTitle}
+                    onChange={(e) => setEditTitle(e.target.value)}
+                    required
+                    placeholder="Ex. De Bello Gallico"
+                  />
+                </div>
+                
+                <div className="form-group">
+                  <label className="form-label">Auctor</label>
+                  <input 
+                    type="text" 
+                    className="form-input" 
+                    value={editAuthor}
+                    onChange={(e) => setEditAuthor(e.target.value)}
+                    placeholder="Ex. Iulius Caesar"
+                  />
+                </div>
+              </div>
+
+              <div className="modal-footer">
+                <button type="button" className="btn" onClick={() => setIsEditOpen(false)}>
+                  Dimittere
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={isSavingEdit}>
+                  {isSavingEdit ? <Loader2 className="animate-spin" size={14} /> : null}
+                  <span>Servare</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal - Fondere Textus */}
+      {isMergeOpen && (
+        <div className="modal-overlay">
+          <div className="modal-content" style={{ width: '750px', maxWidth: '95%' }}>
+            <div className="modal-header">
+              <h3 className="modal-title">Fondere Textus</h3>
+              <button className="modal-close" onClick={() => setIsMergeOpen(false)}>
+                <X size={20} />
+              </button>
+            </div>
+            
+            <form onSubmit={handleMergeSubmit}>
+              <div className="modal-body" style={{ display: 'flex', gap: '1.5rem', maxHeight: '60vh', overflowY: 'auto' }}>
+                {/* Left Column: List of All Texts to Select */}
+                <div style={{ flex: 1, borderRight: '1px solid var(--border-color)', paddingRight: '1.5rem' }}>
+                  <h4 className="form-label" style={{ marginBottom: '0.75rem' }}>Textus Selecti</h4>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', maxHeight: '350px', overflowY: 'auto', paddingRight: '0.5rem' }}>
+                    {texts.map(t => (
+                      <label key={t.id} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.5rem', border: '1px solid var(--border-color)', borderRadius: '6px', cursor: 'pointer', backgroundColor: 'var(--bg-main)', fontSize: '0.9rem' }}>
+                        <input
+                          type="checkbox"
+                          checked={mergeSelectedIds.includes(t.id)}
+                          onChange={(e) => handleMergeCheckboxChange(t.id, e.target.checked)}
+                          style={{ width: '16px', height: '16px', cursor: 'pointer' }}
+                        />
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{t.title}</div>
+                          <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{t.author || 'Incertus'}</div>
+                        </div>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Right Column: Order of Merge and Meta Options */}
+                <div style={{ flex: 1.2, display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                  <div>
+                    <h4 className="form-label">Ordo Fusionis (duo vel plures)</h4>
+                    {mergeSelectedIds.length === 0 ? (
+                      <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)', fontStyle: 'italic', padding: '1rem 0' }}>
+                        Elige textus ex indice sinistro...
+                      </div>
+                    ) : (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', maxHeight: '180px', overflowY: 'auto', margin: '0.5rem 0', border: '1px solid var(--border-color)', borderRadius: '6px', padding: '0.5rem', backgroundColor: 'var(--bg-main)' }}>
+                        {mergeSelectedIds.map((id, index) => {
+                          const text = texts.find(t => t.id === id);
+                          return (
+                            <div key={id} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.25rem 0.5rem', backgroundColor: 'var(--bg-card)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '0.85rem' }}>
+                              <span style={{ fontWeight: 600, color: 'var(--accent)' }}>{index + 1}.</span>
+                              <span style={{ flex: 1, minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                {text?.title}
+                              </span>
+                              <div style={{ display: 'flex', gap: '0.25rem' }}>
+                                <button
+                                  type="button"
+                                  className="btn"
+                                  style={{ padding: '0.15rem 0.3rem', fontSize: '0.7rem' }}
+                                  disabled={index === 0}
+                                  onClick={() => moveMergeItem(index, 'up')}
+                                >
+                                  <ArrowUp size={12} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn"
+                                  style={{ padding: '0.15rem 0.3rem', fontSize: '0.7rem' }}
+                                  disabled={index === mergeSelectedIds.length - 1}
+                                  onClick={() => moveMergeItem(index, 'down')}
+                                >
+                                  <ArrowDown size={12} />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  <div style={{ borderTop: '1px solid var(--border-color)', paddingTop: '0.75rem' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.75rem' }}>
+                      <input
+                        type="checkbox"
+                        id="useFirstTextMeta"
+                        checked={useFirstTextMeta}
+                        onChange={(e) => setUseFirstTextMeta(e.target.checked)}
+                        style={{ width: '16px', height: '16px', cursor: 'pointer' }}
+                      />
+                      <label htmlFor="useFirstTextMeta" style={{ fontSize: '0.85rem', fontWeight: 600, cursor: 'pointer', color: 'var(--text-main)' }}>
+                        Utere titulo et auctore primi textus
+                      </label>
+                    </div>
+
+                    <div className="form-group" style={{ marginBottom: '0.75rem' }}>
+                      <label className="form-label" style={{ fontSize: '0.75rem' }}>Titulus Textus Novi</label>
+                      <input
+                        type="text"
+                        className="form-input"
+                        value={mergeTitle}
+                        onChange={(e) => setMergeTitle(e.target.value)}
+                        required
+                        disabled={useFirstTextMeta}
+                        placeholder={useFirstTextMeta ? "Automaticus..." : "Ex. Opera Philosophica"}
+                      />
+                    </div>
+
+                    <div className="form-group" style={{ marginBottom: '0' }}>
+                      <label className="form-label" style={{ fontSize: '0.75rem' }}>Auctor Textus Novi</label>
+                      <input
+                        type="text"
+                        className="form-input"
+                        value={mergeAuthor}
+                        onChange={(e) => setMergeAuthor(e.target.value)}
+                        disabled={useFirstTextMeta}
+                        placeholder={useFirstTextMeta ? "Automaticus..." : "Ex. Cicero & Seneca"}
+                      />
+                    </div>
+                  </div>
+
+                  {mergeError && (
+                    <div style={{ fontSize: '0.8rem', color: 'var(--text-gloss)', fontWeight: 500, marginTop: '0.25rem' }}>
+                      ⚠️ {mergeError}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="modal-footer">
+                <button type="button" className="btn" onClick={() => setIsMergeOpen(false)}>
+                  Dimittere
+                </button>
+                <button 
+                  type="submit" 
+                  className="btn btn-primary" 
+                  disabled={isMerging || mergeSelectedIds.length < 2}
+                >
+                  {isMerging ? <Loader2 className="animate-spin" size={14} /> : null}
+                  <GitMerge size={14} />
+                  <span>Fondere</span>
                 </button>
               </div>
             </form>
