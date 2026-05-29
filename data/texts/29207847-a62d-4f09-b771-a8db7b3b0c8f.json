@@ -1,0 +1,1243 @@
+{
+  "id": "29207847-a62d-4f09-b771-a8db7b3b0c8f",
+  "title": "FRAGMENTA Annalium Liber I",
+  "author": "Quintus Ennius",
+  "sourceLanguage": "lat",
+  "targetLanguage": "fra",
+  "hasInterlinear": true,
+  "wordCount": 299,
+  "content": [
+    {
+      "type": "paragraph",
+      "tokens": [
+        {
+          "w": "Annalium",
+          "t": "Des Annales"
+        },
+        {
+          "w": "Liber",
+          "t": "Livre"
+        },
+        {
+          "w": "I",
+          "t": "I"
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "tokens": [
+        {
+          "w": "Ilia",
+          "t": "Ilia"
+        },
+        {
+          "w": "Aoneae",
+          "t": "Aonienne"
+        },
+        {
+          "w": "filia",
+          "t": "fille"
+        },
+        {
+          "w": "sororem",
+          "t": "sœur"
+        },
+        {
+          "w": "adloquitur",
+          "t": "parle à"
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "tokens": [
+        {
+          "w": "Excita",
+          "t": "Éveillée"
+        },
+        {
+          "w": "cum",
+          "t": "quand"
+        },
+        {
+          "w": "tremulis",
+          "t": "tremblants"
+        },
+        {
+          "w": "anus",
+          "t": "vieille femme"
+        },
+        {
+          "w": "attulit",
+          "t": "apporta"
+        },
+        {
+          "w": "artubus",
+          "t": "membres"
+        },
+        {
+          "w": "lumen,",
+          "t": "lumière"
+        },
+        {
+          "w": "Talia",
+          "t": "De telles choses"
+        },
+        {
+          "w": "commemorat",
+          "t": "se souvient"
+        },
+        {
+          "w": "lacrimans,",
+          "t": "pleurant"
+        },
+        {
+          "w": "exterrita",
+          "t": "effrayée"
+        },
+        {
+          "w": "somno:",
+          "t": "par le sommeil"
+        },
+        {
+          "w": "'Eurudica",
+          "t": "'Eurydice"
+        },
+        {
+          "w": "prognata",
+          "t": "née"
+        },
+        {
+          "w": "pater",
+          "t": "père"
+        },
+        {
+          "w": "quam",
+          "t": "que"
+        },
+        {
+          "w": "noster",
+          "t": "notre"
+        },
+        {
+          "w": "amavit,",
+          "t": "aima"
+        },
+        {
+          "w": "Vires",
+          "t": "Forces"
+        },
+        {
+          "w": "vitaque",
+          "t": "et vie"
+        },
+        {
+          "w": "corpus",
+          "t": "corps"
+        },
+        {
+          "w": "meum",
+          "t": "mon"
+        },
+        {
+          "w": "nunc",
+          "t": "maintenant"
+        },
+        {
+          "w": "deserit",
+          "t": "abandonne"
+        },
+        {
+          "w": "omne.",
+          "t": "tout"
+        },
+        {
+          "w": "Nam",
+          "t": "Car"
+        },
+        {
+          "w": "me",
+          "t": "moi"
+        },
+        {
+          "w": "visus",
+          "t": "vu"
+        },
+        {
+          "w": "homo",
+          "t": "homme"
+        },
+        {
+          "w": "pulcher",
+          "t": "beau"
+        },
+        {
+          "w": "per",
+          "t": "à travers"
+        },
+        {
+          "w": "amoena",
+          "t": "agréables"
+        },
+        {
+          "w": "salicta",
+          "t": "saulaies"
+        },
+        {
+          "w": "Et",
+          "t": "Et"
+        },
+        {
+          "w": "ripas",
+          "t": "rives"
+        },
+        {
+          "w": "raptare",
+          "t": "entraîner"
+        },
+        {
+          "w": "locosque",
+          "t": "et lieux"
+        },
+        {
+          "w": "novos:",
+          "t": "nouveaux"
+        },
+        {
+          "w": "ita",
+          "t": "ainsi"
+        },
+        {
+          "w": "sola",
+          "t": "seule"
+        },
+        {
+          "w": "Postilla",
+          "t": "Après cela"
+        },
+        {
+          "w": "germana",
+          "t": "sœur"
+        },
+        {
+          "w": "soror,",
+          "t": "sœur"
+        },
+        {
+          "w": "errare",
+          "t": "errer"
+        },
+        {
+          "w": "videbar",
+          "t": "je semblais"
+        },
+        {
+          "w": "Tardaque",
+          "t": "Et lente"
+        },
+        {
+          "w": "vestigare",
+          "t": "suivre"
+        },
+        {
+          "w": "et",
+          "t": "et"
+        },
+        {
+          "w": "quaerere",
+          "t": "chercher"
+        },
+        {
+          "w": "te,",
+          "t": "toi"
+        },
+        {
+          "w": "neque",
+          "t": "ni"
+        },
+        {
+          "w": "posse",
+          "t": "pouvoir"
+        },
+        {
+          "w": "Corde",
+          "t": "Avec le cœur"
+        },
+        {
+          "w": "capessere:",
+          "t": "atteindre"
+        },
+        {
+          "w": "semita",
+          "t": "chemin"
+        },
+        {
+          "w": "nulla",
+          "t": "aucun"
+        },
+        {
+          "w": "pedem",
+          "t": "pied"
+        },
+        {
+          "w": "stabilibat.",
+          "t": "stabilisait"
+        },
+        {
+          "w": "Exin",
+          "t": "Ensuite"
+        },
+        {
+          "w": "compellare",
+          "t": "interpeller"
+        },
+        {
+          "w": "pater",
+          "t": "père"
+        },
+        {
+          "w": "me",
+          "t": "moi"
+        },
+        {
+          "w": "voce",
+          "t": "voix"
+        },
+        {
+          "w": "videtur",
+          "t": "semble"
+        },
+        {
+          "w": "His",
+          "t": "Ces"
+        },
+        {
+          "w": "verbis:",
+          "t": "mots"
+        },
+        {
+          "w": "\"o",
+          "t": "\"ô"
+        },
+        {
+          "w": "gnata,",
+          "t": "fille"
+        },
+        {
+          "w": "tibi",
+          "t": "à toi"
+        },
+        {
+          "w": "sunt",
+          "t": "sont"
+        },
+        {
+          "w": "ante",
+          "t": "avant"
+        },
+        {
+          "w": "ferendae",
+          "t": "à supporter"
+        },
+        {
+          "w": "Aerumnae,",
+          "t": "Souffrances"
+        },
+        {
+          "w": "post",
+          "t": "après"
+        },
+        {
+          "w": "ex",
+          "t": "de"
+        },
+        {
+          "w": "fluvio",
+          "t": "fleuve"
+        },
+        {
+          "w": "fortuna",
+          "t": "fortune"
+        },
+        {
+          "w": "resistet.\"",
+          "t": "résistera"
+        },
+        {
+          "w": "Haec",
+          "t": "Ces choses"
+        },
+        {
+          "w": "ecfatus",
+          "t": "ayant dit"
+        },
+        {
+          "w": "pater,",
+          "t": "père"
+        },
+        {
+          "w": "germana,",
+          "t": "sœur"
+        },
+        {
+          "w": "repente",
+          "t": "soudainement"
+        },
+        {
+          "w": "recessit",
+          "t": "se retira"
+        },
+        {
+          "w": "Nec",
+          "t": "Ni"
+        },
+        {
+          "w": "sese",
+          "t": "lui-même"
+        },
+        {
+          "w": "dedit",
+          "t": "donna"
+        },
+        {
+          "w": "in",
+          "t": "en"
+        },
+        {
+          "w": "conspectum",
+          "t": "vue"
+        },
+        {
+          "w": "corde",
+          "t": "cœur"
+        },
+        {
+          "w": "cupitus,",
+          "t": "désiré"
+        },
+        {
+          "w": "Quamquam",
+          "t": "Bien que"
+        },
+        {
+          "w": "multa",
+          "t": "beaucoup"
+        },
+        {
+          "w": "manus",
+          "t": "mains"
+        },
+        {
+          "w": "ad",
+          "t": "vers"
+        },
+        {
+          "w": "caeli",
+          "t": "ciel"
+        },
+        {
+          "w": "caerula",
+          "t": "azur"
+        },
+        {
+          "w": "templa",
+          "t": "temples"
+        },
+        {
+          "w": "Tendebam",
+          "t": "je tendais"
+        },
+        {
+          "w": "lacrumans",
+          "t": "pleurant"
+        },
+        {
+          "w": "et",
+          "t": "et"
+        },
+        {
+          "w": "blanda",
+          "t": "flatteuse"
+        },
+        {
+          "w": "voce",
+          "t": "voix"
+        },
+        {
+          "w": "vocabam.",
+          "t": "j'appelais"
+        },
+        {
+          "w": "Vix",
+          "t": "À peine"
+        },
+        {
+          "w": "aegro",
+          "t": "malade"
+        },
+        {
+          "w": "cum",
+          "t": "avec"
+        },
+        {
+          "w": "corde",
+          "t": "cœur"
+        },
+        {
+          "w": "meo",
+          "t": "mon"
+        },
+        {
+          "w": "me",
+          "t": "moi"
+        },
+        {
+          "w": "somnus",
+          "t": "sommeil"
+        },
+        {
+          "w": "reliquit.'",
+          "t": "quitta"
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "tokens": [
+        {
+          "w": "Romulo",
+          "t": "À Romulus"
+        },
+        {
+          "w": "auspicia",
+          "t": "auspices"
+        },
+        {
+          "w": "data",
+          "t": "donnés"
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "tokens": [
+        {
+          "w": "Curantes",
+          "t": "Ceux qui s'occupent"
+        },
+        {
+          "w": "magna",
+          "t": "grande"
+        },
+        {
+          "w": "cum",
+          "t": "avec"
+        },
+        {
+          "w": "cura",
+          "t": "soin"
+        },
+        {
+          "w": "tum",
+          "t": "alors"
+        },
+        {
+          "w": "cupientes",
+          "t": "désirant"
+        },
+        {
+          "w": "Regni",
+          "t": "Du royaume"
+        },
+        {
+          "w": "dant",
+          "t": "donnent"
+        },
+        {
+          "w": "operam",
+          "t": "travail"
+        },
+        {
+          "w": "simul",
+          "t": "en même temps"
+        },
+        {
+          "w": "auspicio",
+          "t": "par l'auspice"
+        },
+        {
+          "w": "augurioque.",
+          "t": "et l'augure"
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "tokens": [
+        {
+          "w": "[Hinc]",
+          "t": "[D'ici]"
+        },
+        {
+          "w": "Remus",
+          "t": "Rémus"
+        },
+        {
+          "w": "auspicio",
+          "t": "par l'auspice"
+        },
+        {
+          "w": "se",
+          "t": "se"
+        },
+        {
+          "w": "devovet",
+          "t": "dévoue"
+        },
+        {
+          "w": "atque",
+          "t": "et"
+        },
+        {
+          "w": "secundam",
+          "t": "favorable"
+        },
+        {
+          "w": "Solus",
+          "t": "Seul"
+        },
+        {
+          "w": "avem",
+          "t": "oiseau"
+        },
+        {
+          "w": "servat.",
+          "t": "observe"
+        },
+        {
+          "w": "at",
+          "t": "mais"
+        },
+        {
+          "w": "Romulus",
+          "t": "Romulus"
+        },
+        {
+          "w": "pulcher",
+          "t": "beau"
+        },
+        {
+          "w": "in",
+          "t": "sur"
+        },
+        {
+          "w": "alto",
+          "t": "haut"
+        },
+        {
+          "w": "Quaerit",
+          "t": "Cherche"
+        },
+        {
+          "w": "Aventino,",
+          "t": "Aventin"
+        },
+        {
+          "w": "servat",
+          "t": "observe"
+        },
+        {
+          "w": "genus",
+          "t": "genre"
+        },
+        {
+          "w": "altivolantum.",
+          "t": "d'oiseaux de haute volée"
+        },
+        {
+          "w": "Certabant",
+          "t": "Ils se disputaient"
+        },
+        {
+          "w": "urbem",
+          "t": "ville"
+        },
+        {
+          "w": "Romam",
+          "t": "Rome"
+        },
+        {
+          "w": "Remoramne",
+          "t": "ou Remora"
+        },
+        {
+          "w": "vocarent.",
+          "t": "ils appelleraient"
+        },
+        {
+          "w": "Omnibus",
+          "t": "Pour tous"
+        },
+        {
+          "w": "cura",
+          "t": "souci"
+        },
+        {
+          "w": "viris",
+          "t": "hommes"
+        },
+        {
+          "w": "uter",
+          "t": "lequel"
+        },
+        {
+          "w": "esset",
+          "t": "serait"
+        },
+        {
+          "w": "induperator.",
+          "t": "chef"
+        },
+        {
+          "w": "Expectant",
+          "t": "Ils attendent"
+        },
+        {
+          "w": "vel",
+          "t": "ou bien"
+        },
+        {
+          "w": "uti,",
+          "t": "que"
+        },
+        {
+          "w": "consul",
+          "t": "le consul"
+        },
+        {
+          "w": "cum",
+          "t": "quand"
+        },
+        {
+          "w": "mittere",
+          "t": "envoyer"
+        },
+        {
+          "w": "signum",
+          "t": "signal"
+        },
+        {
+          "w": "Volt,",
+          "t": "veut"
+        },
+        {
+          "w": "omnes",
+          "t": "tous"
+        },
+        {
+          "w": "avidi",
+          "t": "avides"
+        },
+        {
+          "w": "spectant",
+          "t": "regardent"
+        },
+        {
+          "w": "ad",
+          "t": "vers"
+        },
+        {
+          "w": "carceris",
+          "t": "de la prison"
+        },
+        {
+          "w": "oras,",
+          "t": "les bords"
+        },
+        {
+          "w": "Quam",
+          "t": "Combien"
+        },
+        {
+          "w": "mox",
+          "t": "bientôt"
+        },
+        {
+          "w": "emittat",
+          "t": "il lance"
+        },
+        {
+          "w": "pictis",
+          "t": "peints"
+        },
+        {
+          "w": "e",
+          "t": "de"
+        },
+        {
+          "w": "faucibus",
+          "t": "gorges"
+        },
+        {
+          "w": "currus:",
+          "t": "chars"
+        },
+        {
+          "w": "Sic",
+          "t": "Ainsi"
+        },
+        {
+          "w": "expectabat",
+          "t": "attendait"
+        },
+        {
+          "w": "populus",
+          "t": "peuple"
+        },
+        {
+          "w": "atque",
+          "t": "et"
+        },
+        {
+          "w": "ora",
+          "t": "bouches"
+        },
+        {
+          "w": "tenebat",
+          "t": "tenait"
+        },
+        {
+          "w": "Rebus,",
+          "t": "Sur les choses"
+        },
+        {
+          "w": "utri",
+          "t": "à qui des deux"
+        },
+        {
+          "w": "magni",
+          "t": "grand"
+        },
+        {
+          "w": "victoria",
+          "t": "victoire"
+        },
+        {
+          "w": "sit",
+          "t": "soit"
+        },
+        {
+          "w": "data",
+          "t": "donnée"
+        },
+        {
+          "w": "regni.",
+          "t": "du royaume"
+        },
+        {
+          "w": "Interea",
+          "t": "Pendant ce temps"
+        },
+        {
+          "w": "sol",
+          "t": "soleil"
+        },
+        {
+          "w": "albus",
+          "t": "blanc"
+        },
+        {
+          "w": "recessit",
+          "t": "se retira"
+        },
+        {
+          "w": "in",
+          "t": "dans"
+        },
+        {
+          "w": "infera",
+          "t": "inférieurs"
+        },
+        {
+          "w": "noctis.",
+          "t": "de la nuit"
+        },
+        {
+          "w": "Exin",
+          "t": "Ensuite"
+        },
+        {
+          "w": "candida",
+          "t": "blanche"
+        },
+        {
+          "w": "se",
+          "t": "se"
+        },
+        {
+          "w": "radiis",
+          "t": "rayons"
+        },
+        {
+          "w": "dedit",
+          "t": "donna"
+        },
+        {
+          "w": "icta",
+          "t": "frappée"
+        },
+        {
+          "w": "foras",
+          "t": "dehors"
+        },
+        {
+          "w": "lux.",
+          "t": "lumière"
+        },
+        {
+          "w": "Et",
+          "t": "Et"
+        },
+        {
+          "w": "simul",
+          "t": "en même temps"
+        },
+        {
+          "w": "ex",
+          "t": "de"
+        },
+        {
+          "w": "alto",
+          "t": "haut"
+        },
+        {
+          "w": "longe",
+          "t": "loin"
+        },
+        {
+          "w": "pulcherruma",
+          "t": "très belle"
+        },
+        {
+          "w": "praepes",
+          "t": "rapide"
+        },
+        {
+          "w": "Laeva",
+          "t": "À gauche"
+        },
+        {
+          "w": "volavit",
+          "t": "vola"
+        },
+        {
+          "w": "avis:",
+          "t": "oiseau"
+        },
+        {
+          "w": "simul",
+          "t": "en même temps"
+        },
+        {
+          "w": "aureus",
+          "t": "doré"
+        },
+        {
+          "w": "exoritur",
+          "t": "se lève"
+        },
+        {
+          "w": "sol.",
+          "t": "soleil"
+        },
+        {
+          "w": "Cedunt",
+          "t": "Cèdent"
+        },
+        {
+          "w": "de",
+          "t": "du"
+        },
+        {
+          "w": "caelo",
+          "t": "ciel"
+        },
+        {
+          "w": "ter",
+          "t": "trois"
+        },
+        {
+          "w": "quattor",
+          "t": "quatre"
+        },
+        {
+          "w": "corpora",
+          "t": "corps"
+        },
+        {
+          "w": "sancta",
+          "t": "saints"
+        },
+        {
+          "w": "Avium,",
+          "t": "D'oiseaux"
+        },
+        {
+          "w": "praepetibus",
+          "t": "rapides"
+        },
+        {
+          "w": "sese",
+          "t": "eux-mêmes"
+        },
+        {
+          "w": "pulchrisque",
+          "t": "et beaux"
+        },
+        {
+          "w": "locis",
+          "t": "lieux"
+        },
+        {
+          "w": "dant.",
+          "t": "donnent"
+        },
+        {
+          "w": "Conspicit",
+          "t": "Il voit"
+        },
+        {
+          "w": "inde",
+          "t": "ensuite"
+        },
+        {
+          "w": "sibi",
+          "t": "à lui"
+        },
+        {
+          "w": "data",
+          "t": "donné"
+        },
+        {
+          "w": "Romulus",
+          "t": "Romulus"
+        },
+        {
+          "w": "esse",
+          "t": "être"
+        },
+        {
+          "w": "priora,",
+          "t": "précédents"
+        },
+        {
+          "w": "Auspicio",
+          "t": "Par l'auspice"
+        },
+        {
+          "w": "regni",
+          "t": "du royaume"
+        },
+        {
+          "w": "stabilita",
+          "t": "établis"
+        },
+        {
+          "w": "scamna",
+          "t": "sièges"
+        },
+        {
+          "w": "locumque.",
+          "t": "et le lieu"
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "tokens": [
+        {
+          "w": "Romuli",
+          "t": "De Romulus"
+        },
+        {
+          "w": "nenia",
+          "t": "chant funèbre"
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "tokens": [
+        {
+          "w": "Pectora",
+          "t": "Poitrines"
+        },
+        {
+          "w": "diu",
+          "t": "longtemps"
+        },
+        {
+          "w": "tenet",
+          "t": "tient"
+        },
+        {
+          "w": "desiderium,",
+          "t": "désir"
+        },
+        {
+          "w": "simul",
+          "t": "en même temps"
+        },
+        {
+          "w": "inter",
+          "t": "entre"
+        },
+        {
+          "w": "Sese",
+          "t": "Eux-mêmes"
+        },
+        {
+          "w": "sic",
+          "t": "ainsi"
+        },
+        {
+          "w": "memorant,",
+          "t": "ils se souviennent"
+        },
+        {
+          "w": "'",
+          "t": ""
+        },
+        {
+          "w": "o",
+          "t": "ô"
+        },
+        {
+          "w": "Romule,",
+          "t": "Romulus"
+        },
+        {
+          "w": "Romule",
+          "t": "Romulus"
+        },
+        {
+          "w": "die,",
+          "t": "jour"
+        },
+        {
+          "w": "Qualem",
+          "t": "Quel"
+        },
+        {
+          "w": "te",
+          "t": "toi"
+        },
+        {
+          "w": "patriae",
+          "t": "à la patrie"
+        },
+        {
+          "w": "custodem",
+          "t": "gardien"
+        },
+        {
+          "w": "di",
+          "t": "dieux"
+        },
+        {
+          "w": "genuerunt!",
+          "t": "ont engendré"
+        },
+        {
+          "w": "O",
+          "t": "Ô"
+        },
+        {
+          "w": "pater",
+          "t": "père"
+        },
+        {
+          "w": "o",
+          "t": "ô"
+        },
+        {
+          "w": "genitor",
+          "t": "géniteur"
+        },
+        {
+          "w": "o",
+          "t": "ô"
+        },
+        {
+          "w": "sanguen",
+          "t": "sang"
+        },
+        {
+          "w": "dis",
+          "t": "aux dieux"
+        },
+        {
+          "w": "oriundum,",
+          "t": "originaire"
+        },
+        {
+          "w": "Tu",
+          "t": "Tu"
+        },
+        {
+          "w": "produxisti",
+          "t": "as produit"
+        },
+        {
+          "w": "nos",
+          "t": "nous"
+        },
+        {
+          "w": "intra",
+          "t": "dans"
+        },
+        {
+          "w": "luminis",
+          "t": "lumière"
+        },
+        {
+          "w": "oras.",
+          "t": "bords"
+        },
+        {
+          "w": "Romulus",
+          "t": "Romulus"
+        },
+        {
+          "w": "in",
+          "t": "dans"
+        },
+        {
+          "w": "caelo",
+          "t": "ciel"
+        },
+        {
+          "w": "cum",
+          "t": "avec"
+        },
+        {
+          "w": "dis",
+          "t": "dieux"
+        },
+        {
+          "w": "genitalibus",
+          "t": "géniteurs"
+        },
+        {
+          "w": "aevum",
+          "t": "temps"
+        },
+        {
+          "w": "Degit.",
+          "t": "Vit"
+        }
+      ]
+    }
+  ]
+}

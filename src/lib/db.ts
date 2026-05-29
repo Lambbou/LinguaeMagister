@@ -256,6 +256,97 @@ async function seedDatabaseIfEmpty() {
   }
 }
 
+// Helper to recursively find all JSON files in a directory
+function findJsonFiles(dir: string, fileList: string[] = []): string[] {
+  if (!fs.existsSync(dir)) return fileList;
+  const files = fs.readdirSync(dir);
+  for (const file of files) {
+    const filePath = path.join(dir, file);
+    const stat = fs.statSync(filePath);
+    if (stat.isDirectory()) {
+      findJsonFiles(filePath, fileList);
+    } else if (file.endsWith('.json')) {
+      fileList.push(filePath);
+    }
+  }
+  return fileList;
+}
+
+// Scan the data folder recursively to check if new texts are present and import them
+async function scanDataDirectoryForNewTexts() {
+  try {
+    const dataDir = path.join(process.cwd(), 'data');
+    if (!fs.existsSync(dataDir)) {
+      return;
+    }
+
+    const jsonFiles = findJsonFiles(dataDir);
+    let importedCount = 0;
+
+    for (const filePath of jsonFiles) {
+      try {
+        const raw = fs.readFileSync(filePath, 'utf-8');
+        const data = JSON.parse(raw);
+
+        // A valid text must have content
+        if (!data.content) {
+          continue;
+        }
+
+        // Determine the text's ID (prioritize JSON field, fallback to filename)
+        let id = data.id;
+        if (!id) {
+          id = path.basename(filePath, '.json');
+        }
+
+        // Check if the text is already in the database
+        const existing = await db.getTextById(id);
+        if (!existing) {
+          // Compute wordCount if missing
+          let wordCount = data.wordCount;
+          if (wordCount === undefined) {
+            wordCount = 0;
+            if (Array.isArray(data.content)) {
+              data.content.forEach((para: any) => {
+                if (Array.isArray(para.tokens)) {
+                  para.tokens.forEach((tok: any) => {
+                    if (tok.w) wordCount++;
+                  });
+                }
+              });
+            }
+          }
+
+          const newText: TextItem = {
+            id: id,
+            title: data.title || 'Untitled',
+            author: data.author || 'Unknown',
+            sourceLanguage: data.sourceLanguage || 'grc',
+            targetLanguage: data.targetLanguage || 'lat',
+            hasInterlinear: data.hasInterlinear !== undefined ? !!data.hasInterlinear : false,
+            wordCount: wordCount,
+            content: typeof data.content === 'string' ? data.content : JSON.stringify(data.content)
+          };
+
+          await db.saveText(newText);
+          console.log(`[Startup Scan] Imported new text: "${newText.title}" (ID: ${id}) from ${path.basename(filePath)}`);
+          importedCount++;
+        }
+      } catch (fileErr) {
+        console.error(`[Startup Scan] Failed to process file ${filePath}:`, fileErr);
+      }
+    }
+
+    if (importedCount > 0) {
+      console.log(`[Startup Scan] Completed. Imported ${importedCount} new text(s).`);
+    }
+  } catch (err) {
+    console.error("[Startup Scan] Scanning data directory failed:", err);
+  }
+}
+
 // Trigger check
-seedDatabaseIfEmpty();
+seedDatabaseIfEmpty().then(() => {
+  scanDataDirectoryForNewTexts();
+});
 
