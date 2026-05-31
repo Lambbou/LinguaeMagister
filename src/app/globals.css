@@ -309,8 +309,8 @@ body {
   display: inline-flex;
   flex-direction: column;
   align-items: center;
-  justify-content: flex-end;
-  vertical-align: bottom;
+  justify-content: flex-start;
+  vertical-align: top;
   margin: 0 0.18em 0.8em 0.18em;
   text-align: center;
   position: relative;
@@ -336,7 +336,7 @@ body {
   margin-top: 0.25rem;
   white-space: nowrap;
   opacity: 1;
-  transition: opacity 0.25s ease, transform 0.25s ease;
+  transition: opacity 0.25s ease, transform 0.25s ease, height 0.25s ease, margin-top 0.25s ease;
   pointer-events: none;
 }
 
@@ -344,6 +344,9 @@ body {
 .gloss-hidden .gloss-word {
   opacity: 0;
   transform: translateY(2px);
+  height: 0;
+  margin-top: 0;
+  overflow: hidden;
 }
 
 .gloss-hidden .paragraph {
