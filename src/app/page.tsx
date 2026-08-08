@@ -15,8 +15,44 @@ import {
   Pencil,
   GitMerge,
   ArrowUp,
-  ArrowDown
+  ArrowDown,
+  Home,
+  Calendar,
+  Award,
+  Swords,
+  CheckCircle2,
+  Circle,
+  RotateCcw,
+  HelpCircle,
+  Check,
+  ChevronRight,
+  GraduationCap,
+  Layers,
+  Box
 } from 'lucide-react';
+
+import { 
+  LANGUAGES, 
+  getLanguageLabel, 
+  getSourceLanguages, 
+  getTargetLanguages, 
+  getDeclensionLanguages, 
+  getConjugationLanguages,
+  getLanguageByCode
+} from '@/lib/languages';
+import { WeeklyPlannerState, DayPlan, DEFAULT_WEEKLY_PLAN } from '@/lib/planner';
+import { DECLENSION_EXERCISES, DeclensionExercise, getExercisesForDeclension } from '@/lib/declensionsData';
+import { CONJUGATION_EXERCISES, ConjugationExercise, getExercisesForConjugation } from '@/lib/conjugationsData';
+import { 
+  selectRoundQuestions, 
+  getQuestionBox, 
+  updateQuestionBox, 
+  getBoxStats, 
+  LeitnerBoxStats 
+} from '@/lib/leitner';
+
+// Active tool tab types
+type ActiveTab = 'home' | 'reader' | 'planner' | 'declensions' | 'conjugations';
 
 interface TextItem {
   id: string;
@@ -49,19 +85,18 @@ interface DetailedText {
   content: string; // JSON string of paragraphs
 }
 
-export default function Home() {
-  // Lists and selected item states
+export default function HomeApp() {
+  const [activeTab, setActiveTab] = useState<ActiveTab>('home');
+
+  // Text Reader states
   const [texts, setTexts] = useState<TextItem[]>([]);
   const [selectedText, setSelectedText] = useState<DetailedText | null>(null);
   const [parsedParagraphs, setParsedParagraphs] = useState<Paragraph[]>([]);
-  
-  // UI preferences
   const [showInterlinear, setShowInterlinear] = useState<boolean>(true);
-  
-  // Loading states
   const [loadingList, setLoadingList] = useState<boolean>(true);
   const [loadingText, setLoadingText] = useState<boolean>(false);
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
+  const [isGeneratingContinuation, setIsGeneratingContinuation] = useState<boolean>(false);
   const [isGlossing, setIsGlossing] = useState<boolean>(false);
   const [isImporting, setIsImporting] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -84,9 +119,6 @@ export default function Home() {
   const [useFirstTextMeta, setUseFirstTextMeta] = useState<boolean>(true);
   const [mergeError, setMergeError] = useState<string | null>(null);
 
-  // Continuation generation state
-  const [isGeneratingContinuation, setIsGeneratingContinuation] = useState<boolean>(false);
-
   // Import form state
   const [importMode, setImportMode] = useState<'raw' | 'json'>('raw');
   const [importTitle, setImportTitle] = useState<string>('');
@@ -103,22 +135,33 @@ export default function Home() {
   const [generateTargetLang, setGenerateTargetLang] = useState<string>('lat');
   const [generateWithInterlinear, setGenerateWithInterlinear] = useState<boolean>(true);
 
-  // Language names helper
-  const getLanguageLabel = (code: string) => {
-    switch (code?.toLowerCase()) {
-      case 'grc': return 'Lingua Graeca';
-      case 'lat': return 'Lingua Latina';
-      case 'fra': return 'Français';
-      case 'eng': return 'English';
-      case 'greek': return 'Lingua Graeca';
-      case 'latin': return 'Lingua Latina';
-      case 'french': return 'Français';
-      case 'english': return 'English';
-      default: return code || 'Inconnu';
-    }
-  };
+  // Weekly Planner state
+  const [plannerState, setPlannerState] = useState<WeeklyPlannerState>(DEFAULT_WEEKLY_PLAN);
+  const [loadingPlanner, setLoadingPlanner] = useState<boolean>(true);
 
-  // Fetch all texts
+  // Declension Game state (10 Questions Leitner Round)
+  const [declLang, setDeclLang] = useState<string>('lat');
+  const [declRoundExercises, setDeclRoundExercises] = useState<DeclensionExercise[]>([]);
+  const [declIndex, setDeclIndex] = useState<number>(0);
+  const [declSelectedOption, setDeclSelectedOption] = useState<number | null>(null);
+  const [declScore, setDeclScore] = useState<number>(0);
+  const [declShowResult, setDeclShowResult] = useState<boolean>(false);
+  const [declGameOver, setDeclGameOver] = useState<boolean>(false);
+  const [declBoxStats, setDeclBoxStats] = useState<LeitnerBoxStats>({ box1: 0, box2: 0, box3: 0, box4: 0, box5: 0 });
+  const [showDeclHint, setShowDeclHint] = useState<boolean>(false);
+
+  // Conjugation Game state (10 Questions Leitner Round)
+  const [conjLang, setConjLang] = useState<string>('lat');
+  const [conjRoundExercises, setConjRoundExercises] = useState<ConjugationExercise[]>([]);
+  const [conjIndex, setConjIndex] = useState<number>(0);
+  const [conjSelectedOption, setConjSelectedOption] = useState<number | null>(null);
+  const [conjScore, setConjScore] = useState<number>(0);
+  const [conjShowResult, setConjShowResult] = useState<boolean>(false);
+  const [conjGameOver, setConjGameOver] = useState<boolean>(false);
+  const [conjBoxStats, setConjBoxStats] = useState<LeitnerBoxStats>({ box1: 0, box2: 0, box3: 0, box4: 0, box5: 0 });
+  const [showConjHint, setShowConjHint] = useState<boolean>(false);
+
+  // Fetch texts list
   const fetchTexts = async () => {
     setLoadingList(true);
     try {
@@ -155,57 +198,90 @@ export default function Home() {
     }
   };
 
-  // Load texts on mount
+  // Fetch Planner State
+  const fetchPlanner = async () => {
+    setLoadingPlanner(true);
+    try {
+      const res = await fetch('/api/planner');
+      const data = await res.json();
+      if (data.success && data.planner) {
+        setPlannerState(data.planner);
+      }
+    } catch (e) {
+      console.error("Error loading planner:", e);
+    } finally {
+      setLoadingPlanner(false);
+    }
+  };
+
+  // Save Planner State
+  const savePlanner = async (newState: WeeklyPlannerState) => {
+    setPlannerState(newState);
+    try {
+      await fetch('/api/planner', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(newState)
+      });
+    } catch (e) {
+      console.error("Error saving planner:", e);
+    }
+  };
+
+  // Start new Leitner Round for Declensions (10 Questions)
+  const initDeclRound = (lang: string) => {
+    const allEx = getExercisesForDeclension(lang);
+    const round10 = selectRoundQuestions(allEx, 10);
+    setDeclRoundExercises(round10);
+    setDeclIndex(0);
+    setDeclScore(0);
+    setDeclSelectedOption(null);
+    setDeclShowResult(false);
+    setDeclGameOver(false);
+    setShowDeclHint(false);
+    setDeclBoxStats(getBoxStats(allEx));
+  };
+
+  // Start new Leitner Round for Conjugations (10 Questions)
+  const initConjRound = (lang: string) => {
+    const allEx = getExercisesForConjugation(lang);
+    const round10 = selectRoundQuestions(allEx, 10);
+    setConjRoundExercises(round10);
+    setConjIndex(0);
+    setConjScore(0);
+    setConjSelectedOption(null);
+    setConjShowResult(false);
+    setConjGameOver(false);
+    setShowConjHint(false);
+    setConjBoxStats(getBoxStats(allEx));
+  };
+
+  // Load initial rounds on tab change or mount
   useEffect(() => {
     fetchTexts();
+    fetchPlanner();
+    initDeclRound(declLang);
+    initConjRound(conjLang);
   }, []);
 
-  // Reset import modal state on close
+  // Update Declension Round when language changes
   useEffect(() => {
-    if (!isImportOpen) {
-      setImportJsonFile(null);
-      setImportJsonError(null);
-      setImportMode('raw');
-    }
-  }, [isImportOpen]);
+    initDeclRound(declLang);
+  }, [declLang]);
 
-  // Reset edit modal state on close
+  // Update Conjugation Round when language changes
   useEffect(() => {
-    if (!isEditOpen) {
-      setEditingTextId(null);
-      setEditTitle('');
-      setEditAuthor('');
-      setIsSavingEdit(false);
-    }
-  }, [isEditOpen]);
+    initConjRound(conjLang);
+  }, [conjLang]);
 
-  // Reset merge modal state on close
-  useEffect(() => {
-    if (!isMergeOpen) {
-      setMergeSelectedIds([]);
-      setMergeTitle('');
-      setMergeAuthor('');
-      setUseFirstTextMeta(true);
-      setMergeError(null);
-      setIsMerging(false);
-    }
-  }, [isMergeOpen]);
+  const handleEditClick = (text: TextItem, e: React.MouseEvent) => {
+    e.stopPropagation();
+    setEditingTextId(text.id);
+    setEditTitle(text.title);
+    setEditAuthor(text.author || '');
+    setIsEditOpen(true);
+  };
 
-  // Auto-fill merge metadata from first selected text if option is checked
-  useEffect(() => {
-    if (useFirstTextMeta && mergeSelectedIds.length > 0) {
-      const firstText = texts.find(t => t.id === mergeSelectedIds[0]);
-      if (firstText) {
-        setMergeTitle(firstText.title);
-        setMergeAuthor(firstText.author || 'Incertus');
-      }
-    } else if (useFirstTextMeta && mergeSelectedIds.length === 0) {
-      setMergeTitle('');
-      setMergeAuthor('');
-    }
-  }, [useFirstTextMeta, mergeSelectedIds, texts]);
-
-  // Reorder merge items
   const moveMergeItem = (index: number, direction: 'up' | 'down') => {
     const newOrder = [...mergeSelectedIds];
     if (direction === 'up' && index > 0) {
@@ -218,14 +294,6 @@ export default function Home() {
       newOrder[index + 1] = temp;
     }
     setMergeSelectedIds(newOrder);
-  };
-
-  const handleEditClick = (text: TextItem, e: React.MouseEvent) => {
-    e.stopPropagation();
-    setEditingTextId(text.id);
-    setEditTitle(text.title);
-    setEditAuthor(text.author || '');
-    setIsEditOpen(true);
   };
 
   const handleEditSubmit = async (e: React.FormEvent) => {
@@ -368,7 +436,6 @@ export default function Home() {
   // Handle Text Import
   const handleImportSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    
     if (importMode === 'raw') {
       if (!importTitle.trim() || !importRawText.trim()) return;
 
@@ -388,7 +455,6 @@ export default function Home() {
         const data = await res.json();
         if (data.success) {
           setIsImportOpen(false);
-          // Clear fields
           setImportTitle('');
           setImportAuthor('');
           setImportRawText('');
@@ -401,7 +467,6 @@ export default function Home() {
         setIsImporting(false);
       }
     } else {
-      // JSON mode
       if (!importJsonFile) {
         setImportJsonError("Fasciculus deligendus est.");
         return;
@@ -416,7 +481,6 @@ export default function Home() {
             const rawContent = event.target?.result as string;
             const parsed = JSON.parse(rawContent);
             
-            // Validate parsed data
             if (!parsed.content) {
               setImportJsonError("Tabula JSON invalida: deest 'content'.");
               setIsImporting(false);
@@ -519,183 +583,805 @@ export default function Home() {
     }
   };
 
+  // Declension Game Handlers (Leitner 10 Questions Session)
+  const currentDecl = declRoundExercises[declIndex];
+
+  const handleDeclOptionSelect = (optionIdx: number) => {
+    if (declShowResult || !currentDecl) return;
+    const isCorrect = optionIdx === currentDecl.correctIndex;
+    setDeclSelectedOption(optionIdx);
+    setDeclShowResult(true);
+    
+    // Update Leitner Box state in localStorage
+    updateQuestionBox(currentDecl.id, isCorrect);
+    setDeclBoxStats(getBoxStats(getExercisesForDeclension(declLang)));
+
+    if (isCorrect) {
+      setDeclScore(prev => prev + 10);
+    }
+  };
+
+  const handleNextDecl = () => {
+    setDeclShowResult(false);
+    setDeclSelectedOption(null);
+    setShowDeclHint(false);
+    if (declIndex + 1 >= 10 || declIndex + 1 >= declRoundExercises.length) {
+      setDeclGameOver(true);
+    } else {
+      setDeclIndex(prev => prev + 1);
+    }
+  };
+
+  // Conjugation Game Handlers (Leitner 10 Questions Session)
+  const currentConj = conjRoundExercises[conjIndex];
+
+  const handleConjOptionSelect = (optionIdx: number) => {
+    if (conjShowResult || !currentConj) return;
+    const isCorrect = optionIdx === currentConj.correctIndex;
+    setConjSelectedOption(optionIdx);
+    setConjShowResult(true);
+
+    // Update Leitner Box state in localStorage
+    updateQuestionBox(currentConj.id, isCorrect);
+    setConjBoxStats(getBoxStats(getExercisesForConjugation(conjLang)));
+
+    if (isCorrect) {
+      setConjScore(prev => prev + 10);
+    }
+  };
+
+  const handleNextConj = () => {
+    setConjShowResult(false);
+    setConjSelectedOption(null);
+    setShowConjHint(false);
+    if (conjIndex + 1 >= 10 || conjIndex + 1 >= conjRoundExercises.length) {
+      setConjGameOver(true);
+    } else {
+      setConjIndex(prev => prev + 1);
+    }
+  };
+
+  // Calculate Planner Completion
+  const completedDaysCount = plannerState.schedule.filter(d => d.completed).length;
+  const plannerPercent = Math.round((completedDaysCount / 7) * 100);
+
   return (
-    <div className="app-container">
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', width: '100vw' }}>
       
-      {/* Sidebar - Index Textuum */}
-      <aside className="sidebar">
-        <div className="sidebar-header">
-          <h1 className="sidebar-title">Linguae Magister</h1>
-          <div className="sidebar-subtitle">Index Textuum</div>
+      {/* Global Header Navigation */}
+      <header className="global-nav">
+        <div className="global-nav-brand" onClick={() => setActiveTab('home')}>
+          <GraduationCap size={28} style={{ color: 'var(--accent)' }} />
+          <span className="global-nav-title">Linguae Magister</span>
         </div>
-        
-        <div className="text-list">
-          {loadingList ? (
-            <div className="empty-state">
-              <Loader2 className="animate-spin mb-2" size={24} />
-              <div>Onerando...</div>
+
+        <nav className="nav-tabs">
+          <button 
+            className={`nav-tab ${activeTab === 'home' ? 'active' : ''}`}
+            onClick={() => setActiveTab('home')}
+          >
+            <Home size={16} />
+            <span>Atrium</span>
+          </button>
+
+          <button 
+            className={`nav-tab ${activeTab === 'reader' ? 'active' : ''}`}
+            onClick={() => setActiveTab('reader')}
+          >
+            <BookOpen size={16} />
+            <span>Lectio Litterarum</span>
+          </button>
+
+          <button 
+            className={`nav-tab ${activeTab === 'planner' ? 'active' : ''}`}
+            onClick={() => setActiveTab('planner')}
+          >
+            <Calendar size={16} />
+            <span>Ordo Hebdomadalis</span>
+          </button>
+
+          <button 
+            className={`nav-tab ${activeTab === 'declensions' ? 'active' : ''}`}
+            onClick={() => setActiveTab('declensions')}
+          >
+            <Award size={16} />
+            <span>Ludus Declinationum</span>
+          </button>
+
+          <button 
+            className={`nav-tab ${activeTab === 'conjugations' ? 'active' : ''}`}
+            onClick={() => setActiveTab('conjugations')}
+          >
+            <Swords size={16} />
+            <span>Ludus Conjugationum</span>
+          </button>
+        </nav>
+      </header>
+
+      {/* Main Workspace Render */}
+      <div style={{ flex: 1, display: 'flex', overflow: 'hidden' }}>
+
+        {/* 1. PORTAL DASHBOARD (home) */}
+        {activeTab === 'home' && (
+          <div className="portal-container">
+            <div className="portal-hero">
+              <h1 className="portal-title">Platforma Discendi Linguae Magister</h1>
+              <p className="portal-subtitle">
+                Explore classical and modern languages with interlinear readings, structured weekly schedules, and Leitner spaced-repetition games.
+              </p>
             </div>
-          ) : texts.length === 0 ? (
-            <div className="empty-state">
-              <BookOpen className="empty-state-icon" />
-              <div className="empty-state-title">Nulli textus</div>
-              <div>Importa vel genera textum novum.</div>
-            </div>
-          ) : (
-            texts.map((t) => (
-              <div 
-                key={t.id} 
-                className={`text-item ${selectedText?.id === t.id ? 'active' : ''}`}
-                onClick={() => fetchTextDetails(t.id)}
-              >
-                <div className="text-item-title">{t.title}</div>
-                <div className="text-item-author">{t.author || 'Incertus Auctor'}</div>
-                
-                <div className="text-item-meta">
-                  <div className="flex gap-1">
-                    <span className="badge">{getLanguageLabel(t.sourceLanguage)}</span>
-                    {t.hasInterlinear && (
-                      <span className="badge badge-interlinear">Interlinearia</span>
-                    )}
-                  </div>
-                  <div className="flex gap-2">
-                    <button 
-                      className="text-muted hover:text-accent transition" 
-                      onClick={(e) => handleEditClick(t, e)}
-                      title="Emendare"
-                    >
-                      <Pencil size={14} />
-                    </button>
-                    <button 
-                      className="text-muted hover:text-red-600 transition" 
-                      onClick={(e) => handleDeleteText(t.id, e)}
-                      title="Delere"
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  </div>
+
+            <div className="portal-grid">
+              
+              {/* Card 1: Reader */}
+              <div className="portal-card" onClick={() => setActiveTab('reader')}>
+                <div className="portal-card-icon">
+                  <BookOpen size={26} />
+                </div>
+                <h2 className="portal-card-title">Lectio Litterarum</h2>
+                <p className="portal-card-desc">
+                  Read ancient & modern texts with interlinear glosses. Import custom JSON/raw files or generate texts using Gemini LLM.
+                </p>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--accent)', fontWeight: 600, fontSize: '0.85rem' }}>
+                  <span>Aperi Lectorem</span>
+                  <ChevronRight size={16} />
                 </div>
               </div>
-            ))
-          )}
-        </div>
-      </aside>
 
-      {/* Main Content Pane */}
-      <main className="main-content">
-        
-        {/* Top Control Bar */}
-        <header className="top-bar">
-          <div className="top-bar-left">
-            <button 
-              className="btn btn-primary" 
-              onClick={() => setIsImportOpen(true)}
-            >
-              <Plus size={16} />
-              <span>Importare Textum</span>
-            </button>
-            <button 
-              className="btn btn-primary" 
-              onClick={() => setIsGenerateOpen(true)}
-            >
-              <Sparkles size={16} />
-              <span>Generare Novum</span>
-            </button>
-            <button 
-              className="btn btn-primary" 
-              onClick={() => setIsMergeOpen(true)}
-            >
-              <GitMerge size={16} />
-              <span>Fondere Textus</span>
-            </button>
-          </div>
+              {/* Card 2: Planner */}
+              <div className="portal-card" onClick={() => setActiveTab('planner')}>
+                <div className="portal-card-icon">
+                  <Calendar size={26} />
+                </div>
+                <h2 className="portal-card-title">Ordo Hebdomadalis</h2>
+                <p className="portal-card-desc">
+                  Organize your study week. Daily Latin & Ancient Greek plus dedicated days for German, Italian, Modern Greek, and revisions.
+                </p>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--accent)', fontWeight: 600, fontSize: '0.85rem' }}>
+                  <span>{plannerPercent}% Completum</span>
+                  <ChevronRight size={16} />
+                </div>
+              </div>
 
-          <div className="top-bar-right">
-            {selectedText && (
-              <>
-                {selectedText.hasInterlinear ? (
-                  <button 
-                    className="btn" 
-                    onClick={() => setShowInterlinear(!showInterlinear)}
-                  >
-                    {showInterlinear ? <EyeOff size={16} /> : <Eye size={16} />}
-                    <span>{showInterlinear ? 'Occultare Interlinearia' : 'Monstrare Interlinearia'}</span>
-                  </button>
-                ) : (
-                  <button 
-                    className="btn" 
-                    onClick={handleGlossText}
-                    disabled={isGlossing}
-                  >
-                    {isGlossing ? (
-                      <Loader2 className="animate-spin" size={16} />
-                    ) : (
-                      <Languages size={16} />
-                    )}
-                    <span>{isGlossing ? 'Glossarium agit...' : 'Addere Interlinearia'}</span>
-                  </button>
-                )}
-              </>
-            )}
-          </div>
-        </header>
+              {/* Card 3: Declensions */}
+              <div className="portal-card" onClick={() => setActiveTab('declensions')}>
+                <div className="portal-card-icon">
+                  <Award size={26} />
+                </div>
+                <h2 className="portal-card-title">Ludus Declinationum</h2>
+                <p className="portal-card-desc">
+                  Practice noun & adjective cases with 10-question Leitner sessions (400 questions across Latin, Ancient Greek, German, Modern Greek).
+                </p>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--accent)', fontWeight: 600, fontSize: '0.85rem' }}>
+                  <span>Incipe Sessionem</span>
+                  <ChevronRight size={16} />
+                </div>
+              </div>
 
-        {/* Reading Pane */}
-        <section className="reading-pane">
-          {loadingText ? (
-            <div className="empty-state">
-              <Loader2 className="animate-spin mb-4" size={36} />
-              <div className="empty-state-title">Legendo textum...</div>
+              {/* Card 4: Conjugations */}
+              <div className="portal-card" onClick={() => setActiveTab('conjugations')}>
+                <div className="portal-card-icon">
+                  <Swords size={26} />
+                </div>
+                <h2 className="portal-card-title">Ludus Conjugationum</h2>
+                <p className="portal-card-desc">
+                  Master verb tenses and moods with 10-question Leitner sessions (500 questions across 5 languages).
+                </p>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--accent)', fontWeight: 600, fontSize: '0.85rem' }}>
+                  <span>Incipe Sessionem</span>
+                  <ChevronRight size={16} />
+                </div>
+              </div>
+
             </div>
-          ) : selectedText ? (
-            <article className="reading-container">
-              <header className="reading-header">
-                <h2 className="reading-title">{selectedText.title}</h2>
-                <div className="reading-author">auctore {selectedText.author || 'Incerto'}</div>
+
+            {/* Quick Stats & Active Plan Summary */}
+            <div style={{ backgroundColor: 'var(--bg-card)', border: '1px solid var(--border-color)', borderRadius: '12px', padding: '1.5rem 2rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <div>
+                <h3 style={{ fontFamily: 'var(--font-serif)', fontSize: '1.25rem', color: 'var(--accent)', fontWeight: 700 }}>
+                  Exemplum Hebdomadale (Plan Actuel)
+                </h3>
+                <p style={{ fontSize: '0.88rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
+                  <strong>Chaque jour :</strong> Latin 🏛️ & Grec ancien 📜 &nbsp;|&nbsp; 
+                  <strong>Lun/Jeu :</strong> Allemand 🇩🇪 &nbsp;|&nbsp; 
+                  <strong>Mar/Ven :</strong> Italien 🇮🇹 &nbsp;|&nbsp; 
+                  <strong>Mer/Sam :</strong> Grec moderne 🇬🇷 &nbsp;|&nbsp; 
+                  <strong>Dim :</strong> Révisions 📚
+                </p>
+              </div>
+
+              <button className="btn btn-primary" onClick={() => setActiveTab('planner')}>
+                <Calendar size={16} />
+                <span>Modifier le Plan</span>
+              </button>
+            </div>
+
+          </div>
+        )}
+
+        {/* 2. TEXT READER TOOL (reader) */}
+        {activeTab === 'reader' && (
+          <div className="app-container" style={{ flex: 1 }}>
+            
+            {/* Sidebar - Index Textuum */}
+            <aside className="sidebar">
+              <div className="sidebar-header">
+                <h1 className="sidebar-title">Linguae Magister</h1>
+                <div className="sidebar-subtitle">Index Textuum</div>
+              </div>
+              
+              <div className="text-list">
+                {loadingList ? (
+                  <div className="empty-state">
+                    <Loader2 className="animate-spin mb-2" size={24} />
+                    <div>Onerando...</div>
+                  </div>
+                ) : texts.length === 0 ? (
+                  <div className="empty-state">
+                    <BookOpen className="empty-state-icon" />
+                    <div className="empty-state-title">Nulli textus</div>
+                    <div>Importa vel genera textum novum.</div>
+                  </div>
+                ) : (
+                  texts.map((t) => (
+                    <div 
+                      key={t.id} 
+                      className={`text-item ${selectedText?.id === t.id ? 'active' : ''}`}
+                      onClick={() => fetchTextDetails(t.id)}
+                    >
+                      <div className="text-item-title">{t.title}</div>
+                      <div className="text-item-author">{t.author || 'Incertus Auctor'}</div>
+                      
+                      <div className="text-item-meta">
+                        <div className="flex gap-1">
+                          <span className="badge">{getLanguageLabel(t.sourceLanguage)}</span>
+                          {t.hasInterlinear && (
+                            <span className="badge badge-interlinear">Interlinearia</span>
+                          )}
+                        </div>
+                        <div className="flex gap-2">
+                          <button 
+                            className="text-muted hover:text-accent transition" 
+                            onClick={(e) => handleEditClick(t, e)}
+                            title="Emendare"
+                          >
+                            <Pencil size={14} />
+                          </button>
+                          <button 
+                            className="text-muted hover:text-red-600 transition" 
+                            onClick={(e) => handleDeleteText(t.id, e)}
+                            title="Delere"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </aside>
+
+            {/* Main Content Pane */}
+            <main className="main-content">
+              
+              {/* Top Control Bar */}
+              <header className="top-bar">
+                <div className="top-bar-left">
+                  <button 
+                    className="btn btn-primary" 
+                    onClick={() => setIsImportOpen(true)}
+                  >
+                    <Plus size={16} />
+                    <span>Importare Textum</span>
+                  </button>
+                  <button 
+                    className="btn btn-primary" 
+                    onClick={() => setIsGenerateOpen(true)}
+                  >
+                    <Sparkles size={16} />
+                    <span>Generare Novum</span>
+                  </button>
+                  <button 
+                    className="btn btn-primary" 
+                    onClick={() => setIsMergeOpen(true)}
+                  >
+                    <GitMerge size={16} />
+                    <span>Fondere Textus</span>
+                  </button>
+                </div>
+
+                <div className="top-bar-right">
+                  {selectedText && (
+                    <>
+                      {selectedText.hasInterlinear ? (
+                        <button 
+                          className="btn" 
+                          onClick={() => setShowInterlinear(!showInterlinear)}
+                        >
+                          {showInterlinear ? <EyeOff size={16} /> : <Eye size={16} />}
+                          <span>{showInterlinear ? 'Occultare Interlinearia' : 'Monstrare Interlinearia'}</span>
+                        </button>
+                      ) : (
+                        <button 
+                          className="btn" 
+                          onClick={handleGlossText}
+                          disabled={isGlossing}
+                        >
+                          {isGlossing ? (
+                            <Loader2 className="animate-spin" size={16} />
+                          ) : (
+                            <Languages size={16} />
+                          )}
+                          <span>{isGlossing ? 'Glossarium agit...' : 'Addere Interlinearia'}</span>
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
               </header>
 
-              <div className={`classical-text ${!showInterlinear ? 'gloss-hidden' : ''}`}>
-                {parsedParagraphs.map((para, pIdx) => (
-                  <p key={pIdx} className="paragraph">
-                    {para.tokens.map((tok, tIdx) => {
-                      const isPunctuation = /^[.,\/#!$%\^&\*;:{}=\-_`~()?’"«»]+$/.test(tok.w);
+              {/* Reading Pane */}
+              <section className="reading-pane">
+                {loadingText ? (
+                  <div className="empty-state">
+                    <Loader2 className="animate-spin mb-4" size={36} />
+                    <div className="empty-state-title">Legendo textum...</div>
+                  </div>
+                ) : selectedText ? (
+                  <article className="reading-container">
+                    <header className="reading-header">
+                      <h2 className="reading-title">{selectedText.title}</h2>
+                      <div className="reading-author">auctore {selectedText.author || 'Incerto'}</div>
+                    </header>
+
+                    <div className={`classical-text ${!showInterlinear ? 'gloss-hidden' : ''}`}>
+                      {parsedParagraphs.map((para, pIdx) => (
+                        <p key={pIdx} className="paragraph">
+                          {para.tokens.map((tok, tIdx) => {
+                            const isPunctuation = /^[.,\/#!$%\^&\*;:{}=\-_`~()?’"«»]+$/.test(tok.w);
+                            return (
+                              <span key={tIdx} className="word-group">
+                                <span className="original-word">{tok.w}</span>
+                                {tok.t && !isPunctuation && (
+                                  <span className="gloss-word">{tok.t}</span>
+                                )}
+                              </span>
+                            );
+                          })}
+                        </p>
+                      ))}
+                    </div>
+
+                    <div style={{ marginTop: '3rem', borderTop: '1px solid var(--border-color)', paddingTop: '1.5rem', display: 'flex', justifyContent: 'center' }}>
+                      <button
+                        className="btn btn-primary"
+                        onClick={handleGenerateContinuation}
+                        disabled={isGeneratingContinuation}
+                      >
+                        {isGeneratingContinuation ? (
+                          <Loader2 className="animate-spin" size={16} />
+                        ) : (
+                          <Sparkles size={16} />
+                        )}
+                        <span>{isGeneratingContinuation ? 'Sequentia generantur...' : 'Generare sequentia'}</span>
+                      </button>
+                    </div>
+                  </article>
+                ) : (
+                  <div className="empty-state">
+                    <BookOpen size={48} className="empty-state-icon" />
+                    <div className="empty-state-title">Nihil textus lectus est</div>
+                    <div>Elige textum ex indice ad legendum, aut novum adde.</div>
+                  </div>
+                )}
+              </section>
+            </main>
+          </div>
+        )}
+
+        {/* 3. WEEKLY PLANNER TOOL (planner) */}
+        {activeTab === 'planner' && (
+          <div className="planner-container">
+            <div className="planner-header">
+              <div>
+                <h1 style={{ fontFamily: 'var(--font-serif)', fontSize: '2.2rem', color: 'var(--accent)', fontWeight: 700 }}>
+                  Ordo Hebdomadalis Discendi
+                </h1>
+                <p style={{ fontSize: '0.95rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
+                  Organisez votre semaine d'apprentissage linguistique. Latin et Grec ancien chaque jour.
+                </p>
+              </div>
+
+              <button 
+                className="btn"
+                onClick={() => savePlanner(DEFAULT_WEEKLY_PLAN)}
+                title="Restituere planum primum"
+              >
+                <RotateCcw size={16} />
+                <span>Plan par Défaut</span>
+              </button>
+            </div>
+
+            {/* Daily Always Banner */}
+            <div style={{ backgroundColor: 'var(--accent-light)', border: '1px solid rgba(142,43,29,0.2)', borderRadius: '10px', padding: '1rem 1.5rem', marginBottom: '2rem', display: 'flex', alignItems: 'center', gap: '1rem' }}>
+              <Sparkles size={24} style={{ color: 'var(--accent)' }} />
+              <div>
+                <strong style={{ color: 'var(--accent)' }}>Tous les jours (Quotidie) :</strong>
+                <span style={{ marginLeft: '0.5rem', fontSize: '0.95rem', color: 'var(--text-main)' }}>
+                  🏛️ Latin (Lingua Latina) &nbsp;&bull;&nbsp; 📜 Grec ancien (Lingua Graeca Antiqua)
+                </span>
+              </div>
+            </div>
+
+            {/* 7 Days Grid */}
+            <div className="planner-grid">
+              {plannerState.schedule.map((day) => (
+                <div key={day.dayId} className={`planner-card ${day.completed ? 'completed' : ''}`}>
+                  <div className="planner-card-header">
+                    <div>
+                      <div className="planner-day-name">{day.dayNameFrench}</div>
+                      <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{day.dayNameLatin}</div>
+                    </div>
+
+                    <button 
+                      className="btn" 
+                      style={{ padding: '0.25rem 0.5rem', fontSize: '0.75rem' }}
+                      onClick={() => {
+                        const updated = plannerState.schedule.map(d => 
+                          d.dayId === day.dayId ? { ...d, completed: !d.completed } : d
+                        );
+                        savePlanner({ ...plannerState, schedule: updated });
+                      }}
+                    >
+                      {day.completed ? <CheckCircle2 size={16} style={{ color: '#2e7d32' }} /> : <Circle size={16} />}
+                      <span>{day.completed ? 'Fait' : 'À faire'}</span>
+                    </button>
+                  </div>
+
+                  {/* Languages Badges */}
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', marginBottom: '0.75rem' }}>
+                    <span className="badge badge-interlinear">🏛️ Latin</span>
+                    <span className="badge badge-interlinear">📜 Grec A.</span>
+                    {day.languages.map(code => {
+                      if (code === 'revisions') {
+                        return <span key={code} className="badge" style={{ backgroundColor: '#fff3e0', color: '#e65100' }}>📚 Révisions</span>;
+                      }
+                      const lang = getLanguageByCode(code);
                       return (
-                        <span key={tIdx} className="word-group">
-                          <span className="original-word">{tok.w}</span>
-                          {tok.t && !isPunctuation && (
-                            <span className="gloss-word">{tok.t}</span>
-                          )}
+                        <span key={code} className="badge" style={{ backgroundColor: 'var(--accent)', color: '#fff' }}>
+                          {lang ? `${lang.flagEmoji} ${lang.nameFrench}` : code}
                         </span>
                       );
                     })}
+                  </div>
+
+                  {/* Notes / Custom Goals */}
+                  <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', fontStyle: 'italic', marginBottom: '0.75rem' }}>
+                    "{day.customNotes}"
                   </p>
-                ))}
+                </div>
+              ))}
+            </div>
+
+          </div>
+        )}
+
+        {/* 4. DECLENSION GAME TOOL (declensions) */}
+        {activeTab === 'declensions' && (
+          <div className="game-container">
+            
+            {/* Header / Config Bar */}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+              <div>
+                <h1 style={{ fontFamily: 'var(--font-serif)', fontSize: '2rem', color: 'var(--accent)', fontWeight: 700 }}>
+                  Ludus Declinationum (Système Leitner)
+                </h1>
+                <p style={{ fontSize: '0.9rem', color: 'var(--text-muted)' }}>
+                  Session de 10 questions choisies selon l'algorithme de répétition espacée.
+                </p>
               </div>
 
-              <div style={{ marginTop: '3rem', borderTop: '1px solid var(--border-color)', paddingTop: '1.5rem', display: 'flex', justifyContent: 'center' }}>
+              {/* Score & Leitner Stats */}
+              <div style={{ display: 'flex', gap: '0.75rem' }}>
+                <div style={{ backgroundColor: 'var(--accent-light)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '0.4rem 0.8rem', textAlign: 'center' }}>
+                  <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Punctus</div>
+                  <div style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--accent)' }}>{declScore} / 100</div>
+                </div>
+              </div>
+            </div>
+
+            {/* Language Selection Tabs */}
+            <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1rem' }}>
+              {getDeclensionLanguages().map(lang => (
                 <button
-                  className="btn btn-primary"
-                  onClick={handleGenerateContinuation}
-                  disabled={isGeneratingContinuation}
+                  key={lang.code}
+                  className={`btn ${declLang === lang.code ? 'btn-primary' : ''}`}
+                  onClick={() => setDeclLang(lang.code)}
                 >
-                  {isGeneratingContinuation ? (
-                    <Loader2 className="animate-spin" size={16} />
-                  ) : (
-                    <Sparkles size={16} />
-                  )}
-                  <span>{isGeneratingContinuation ? 'Sequentia generantur...' : 'Generare sequentia'}</span>
+                  <span>{lang.flagEmoji} {lang.nameFrench}</span>
+                </button>
+              ))}
+            </div>
+
+            {/* Leitner Boxes Progress Distribution */}
+            <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1.5rem', backgroundColor: 'var(--bg-card)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '0.6rem 1rem' }}>
+              <div style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '0.3rem', marginRight: '0.5rem' }}>
+                <Box size={14} />
+                <span>Boîtes Leitner:</span>
+              </div>
+              <span className="badge" style={{ backgroundColor: '#ffebee', color: '#c62828' }}>B1: {declBoxStats.box1}</span>
+              <span className="badge" style={{ backgroundColor: '#fff3e0', color: '#ef6c00' }}>B2: {declBoxStats.box2}</span>
+              <span className="badge" style={{ backgroundColor: '#fffde7', color: '#f57f17' }}>B3: {declBoxStats.box3}</span>
+              <span className="badge" style={{ backgroundColor: '#e8f5e9', color: '#2e7d32' }}>B4: {declBoxStats.box4}</span>
+              <span className="badge" style={{ backgroundColor: '#e0f2f1', color: '#00695c' }}>B5 (Maîtrisé): {declBoxStats.box5}</span>
+            </div>
+
+            {/* Game Screen */}
+            {declGameOver ? (
+              <div className="game-card" style={{ textAlign: 'center' }}>
+                <Award size={48} style={{ color: 'var(--accent)', margin: '0 auto 1rem auto' }} />
+                <h2 style={{ fontFamily: 'var(--font-serif)', fontSize: '2rem', color: 'var(--text-main)', marginBottom: '0.5rem' }}>
+                  Finis Sessionis! (Session de 10 questions terminée)
+                </h2>
+                <p style={{ fontSize: '1.1rem', color: 'var(--text-muted)', marginBottom: '1.5rem' }}>
+                  Score obtenu : <strong>{declScore} / 100 points</strong>
+                </p>
+
+                {/* Box Progress Summary */}
+                <div style={{ backgroundColor: 'var(--accent-light)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '1rem', marginBottom: '1.5rem', fontStyle: 'italic', fontSize: '0.9rem' }}>
+                  Les questions répondues correctement ont été promues dans la boîte Leitner supérieure. Les erreurs sont revenues en Boîte 1 pour révision prioritaire !
+                </div>
+
+                <button className="btn btn-primary" onClick={() => initDeclRound(declLang)}>
+                  <RotateCcw size={16} />
+                  <span>Nouvelle Session (10 Questions)</span>
                 </button>
               </div>
-            </article>
-          ) : (
-            <div className="empty-state">
-              <BookOpen size={48} className="empty-state-icon" />
-              <div className="empty-state-title">Nihil textus lectus est</div>
-              <div>Elige textum ex indice ad legendum, aut novum adde.</div>
+            ) : currentDecl ? (
+              <div className="game-card">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.8rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                  <span>{currentDecl.category} &bull; {currentDecl.difficulty}</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                    <span className="badge" style={{ backgroundColor: 'var(--accent-light)', color: 'var(--accent)', fontWeight: 600 }}>
+                      📦 Boîte {getQuestionBox(currentDecl.id)}
+                    </span>
+                    <span>Quaestio {declIndex + 1} / 10</span>
+                  </div>
+                </div>
+
+                <div className="game-sentence">
+                  {currentDecl.sentence.split('____')[0]}
+                  <span className="game-blank">
+                    {declShowResult ? currentDecl.options[currentDecl.correctIndex] : '____'}
+                  </span>
+                  {currentDecl.sentence.split('____')[1]}
+                </div>
+
+                <p style={{ textAlign: 'center', fontStyle: 'italic', color: 'var(--text-muted)', fontSize: '0.95rem' }}>
+                  "{currentDecl.sentenceTranslation}"
+                </p>
+
+                {/* Togglable Grammatical Target Hint */}
+                <div style={{ marginTop: '0.75rem', textAlign: 'center' }}>
+                  <button 
+                    className="btn" 
+                    style={{ padding: '0.25rem 0.65rem', fontSize: '0.78rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+                    onClick={() => setShowDeclHint(!showDeclHint)}
+                  >
+                    {showDeclHint ? <EyeOff size={14} /> : <Eye size={14} />}
+                    <span>{showDeclHint ? 'Occultare Indicium' : 'Monstrare Indicium (Indice déclinaison)'}</span>
+                  </button>
+                  {showDeclHint && (
+                    <div style={{ marginTop: '0.5rem', backgroundColor: 'var(--accent-light)', border: '1px solid var(--border-color)', borderRadius: '6px', padding: '0.4rem 0.8rem', fontSize: '0.88rem', color: 'var(--accent)', fontWeight: 600, display: 'inline-block' }}>
+                      💡 Declinaison attendue : {currentDecl.grammaticalTarget}
+                    </div>
+                  )}
+                </div>
+
+                {/* QCM Options */}
+                <div className="qcm-grid">
+                  {currentDecl.options.map((opt, idx) => {
+                    let statusClass = '';
+                    if (declShowResult) {
+                      if (idx === currentDecl.correctIndex) statusClass = 'correct';
+                      else if (idx === declSelectedOption) statusClass = 'incorrect';
+                    }
+                    return (
+                      <button
+                        key={idx}
+                        className={`qcm-option ${statusClass}`}
+                        onClick={() => handleDeclOptionSelect(idx)}
+                        disabled={declShowResult}
+                      >
+                        {opt}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Explanation Box */}
+                {declShowResult && (
+                  <div style={{ marginTop: '1.5rem', backgroundColor: 'var(--accent-light)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '1rem 1.25rem' }}>
+                    <div style={{ fontWeight: 600, color: 'var(--accent)', fontSize: '0.9rem', marginBottom: '0.25rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                      <HelpCircle size={16} />
+                      <span>Explicatio Grammatica:</span>
+                    </div>
+                    <p style={{ fontSize: '0.88rem', color: 'var(--text-main)', lineHeight: 1.45 }}>
+                      {currentDecl.explanation}
+                    </p>
+                    <div style={{ marginTop: '1rem', display: 'flex', justifyContent: 'flex-end' }}>
+                      <button className="btn btn-primary" onClick={handleNextDecl}>
+                        <span>Proxima Quaestio ({declIndex + 1}/10)</span>
+                        <ChevronRight size={16} />
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : null}
+
+          </div>
+        )}
+
+        {/* 5. CONJUGATION GAME TOOL (conjugations) */}
+        {activeTab === 'conjugations' && (
+          <div className="game-container">
+            
+            {/* Header / Config Bar */}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+              <div>
+                <h1 style={{ fontFamily: 'var(--font-serif)', fontSize: '2rem', color: 'var(--accent)', fontWeight: 700 }}>
+                  Ludus Conjugationum (Système Leitner)
+                </h1>
+                <p style={{ fontSize: '0.9rem', color: 'var(--text-muted)' }}>
+                  Session de 10 questions choisies selon l'algorithme de répétition espacée.
+                </p>
+              </div>
+
+              {/* Score & Leitner Stats */}
+              <div style={{ display: 'flex', gap: '0.75rem' }}>
+                <div style={{ backgroundColor: 'var(--accent-light)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '0.4rem 0.8rem', textAlign: 'center' }}>
+                  <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Punctus</div>
+                  <div style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--accent)' }}>{conjScore} / 100</div>
+                </div>
+              </div>
             </div>
-          )}
-        </section>
-      </main>
+
+            {/* Language Selection Tabs */}
+            <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1rem' }}>
+              {getConjugationLanguages().map(lang => (
+                <button
+                  key={lang.code}
+                  className={`btn ${conjLang === lang.code ? 'btn-primary' : ''}`}
+                  onClick={() => setConjLang(lang.code)}
+                >
+                  <span>{lang.flagEmoji} {lang.nameFrench}</span>
+                </button>
+              ))}
+            </div>
+
+            {/* Leitner Boxes Progress Distribution */}
+            <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1.5rem', backgroundColor: 'var(--bg-card)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '0.6rem 1rem' }}>
+              <div style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '0.3rem', marginRight: '0.5rem' }}>
+                <Box size={14} />
+                <span>Boîtes Leitner:</span>
+              </div>
+              <span className="badge" style={{ backgroundColor: '#ffebee', color: '#c62828' }}>B1: {conjBoxStats.box1}</span>
+              <span className="badge" style={{ backgroundColor: '#fff3e0', color: '#ef6c00' }}>B2: {conjBoxStats.box2}</span>
+              <span className="badge" style={{ backgroundColor: '#fffde7', color: '#f57f17' }}>B3: {conjBoxStats.box3}</span>
+              <span className="badge" style={{ backgroundColor: '#e8f5e9', color: '#2e7d32' }}>B4: {conjBoxStats.box4}</span>
+              <span className="badge" style={{ backgroundColor: '#e0f2f1', color: '#00695c' }}>B5 (Maîtrisé): {conjBoxStats.box5}</span>
+            </div>
+
+            {/* Game Screen */}
+            {conjGameOver ? (
+              <div className="game-card" style={{ textAlign: 'center' }}>
+                <Swords size={48} style={{ color: 'var(--accent)', margin: '0 auto 1rem auto' }} />
+                <h2 style={{ fontFamily: 'var(--font-serif)', fontSize: '2rem', color: 'var(--text-main)', marginBottom: '0.5rem' }}>
+                  Finis Sessionis! (Session de 10 questions terminée)
+                </h2>
+                <p style={{ fontSize: '1.1rem', color: 'var(--text-muted)', marginBottom: '1.5rem' }}>
+                  Score obtenu : <strong>{conjScore} / 100 points</strong>
+                </p>
+
+                {/* Box Progress Summary */}
+                <div style={{ backgroundColor: 'var(--accent-light)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '1rem', marginBottom: '1.5rem', fontSize: '0.9rem' }}>
+                  Les questions répondues correctement ont été promues dans la boîte Leitner supérieure. Les erreurs sont revenues en Boîte 1 pour révision prioritaire !
+                </div>
+
+                <button className="btn btn-primary" onClick={() => initConjRound(conjLang)}>
+                  <RotateCcw size={16} />
+                  <span>Nouvelle Session (10 Questions)</span>
+                </button>
+              </div>
+            ) : currentConj ? (
+              <div className="game-card">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.8rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                  <span>{currentConj.category} &bull; {currentConj.grammaticalTarget}</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                    <span className="badge" style={{ backgroundColor: 'var(--accent-light)', color: 'var(--accent)', fontWeight: 600 }}>
+                      📦 Boîte {getQuestionBox(currentConj.id)}
+                    </span>
+                    <span>Quaestio {conjIndex + 1} / 10</span>
+                  </div>
+                </div>
+
+                <div className="game-sentence">
+                  {currentConj.sentence.split('____')[0]}
+                  <span className="game-blank">
+                    {conjShowResult ? currentConj.options[currentConj.correctIndex] : '____'}
+                  </span>
+                  {currentConj.sentence.split('____')[1]}
+                </div>
+
+                <p style={{ textAlign: 'center', fontStyle: 'italic', color: 'var(--text-muted)', fontSize: '0.95rem' }}>
+                  "{currentConj.sentenceTranslation}"
+                </p>
+
+                {/* Togglable Grammatical Target Hint */}
+                <div style={{ marginTop: '0.75rem', textAlign: 'center' }}>
+                  <button 
+                    className="btn" 
+                    style={{ padding: '0.25rem 0.65rem', fontSize: '0.78rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+                    onClick={() => setShowConjHint(!showConjHint)}
+                  >
+                    {showConjHint ? <EyeOff size={14} /> : <Eye size={14} />}
+                    <span>{showConjHint ? 'Occultare Indicium' : 'Monstrare Indicium (Indice conjugaison)'}</span>
+                  </button>
+                  {showConjHint && (
+                    <div style={{ marginTop: '0.5rem', backgroundColor: 'var(--accent-light)', border: '1px solid var(--border-color)', borderRadius: '6px', padding: '0.4rem 0.8rem', fontSize: '0.88rem', color: 'var(--accent)', fontWeight: 600, display: 'inline-block' }}>
+                      💡 Conjugaison attendue : {currentConj.grammaticalTarget}
+                    </div>
+                  )}
+                </div>
+
+                {/* QCM Options */}
+                <div className="qcm-grid">
+                  {currentConj.options.map((opt, idx) => {
+                    let statusClass = '';
+                    if (conjShowResult) {
+                      if (idx === currentConj.correctIndex) statusClass = 'correct';
+                      else if (idx === conjSelectedOption) statusClass = 'incorrect';
+                    }
+                    return (
+                      <button
+                        key={idx}
+                        className={`qcm-option ${statusClass}`}
+                        onClick={() => handleConjOptionSelect(idx)}
+                        disabled={conjShowResult}
+                      >
+                        {opt}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Explanation Box */}
+                {conjShowResult && (
+                  <div style={{ marginTop: '1.5rem', backgroundColor: 'var(--accent-light)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '1rem 1.25rem' }}>
+                    <div style={{ fontWeight: 600, color: 'var(--accent)', fontSize: '0.9rem', marginBottom: '0.25rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                      <HelpCircle size={16} />
+                      <span>Explicatio Grammatica:</span>
+                    </div>
+                    <p style={{ fontSize: '0.88rem', color: 'var(--text-main)', lineHeight: 1.45 }}>
+                      {currentConj.explanation}
+                    </p>
+                    <div style={{ marginTop: '1rem', display: 'flex', justifyContent: 'flex-end' }}>
+                      <button className="btn btn-primary" onClick={handleNextConj}>
+                        <span>Proxima Quaestio ({conjIndex + 1}/10)</span>
+                        <ChevronRight size={16} />
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : null}
+
+          </div>
+        )}
+
+      </div>
 
       {/* Modal - Importare Textum */}
       {isImportOpen && (
@@ -765,8 +1451,9 @@ export default function Home() {
                           value={importSourceLang}
                           onChange={(e) => setImportSourceLang(e.target.value)}
                         >
-                          <option value="grc">Lingua Graeca</option>
-                          <option value="lat">Lingua Latina</option>
+                          {getSourceLanguages().map(l => (
+                            <option key={l.code} value={l.code}>{l.flagEmoji} {l.nameFrench}</option>
+                          ))}
                         </select>
                       </div>
                       <div className="form-group" style={{ flex: 1 }}>
@@ -776,9 +1463,9 @@ export default function Home() {
                           value={importTargetLang}
                           onChange={(e) => setImportTargetLang(e.target.value)}
                         >
-                          <option value="lat">Lingua Latina</option>
-                          <option value="fra">Français</option>
-                          <option value="eng">English</option>
+                          {getTargetLanguages().map(l => (
+                            <option key={l.code} value={l.code}>{l.flagEmoji} {l.nameFrench}</option>
+                          ))}
                         </select>
                       </div>
                     </div>
@@ -894,8 +1581,9 @@ export default function Home() {
                       value={generateSourceLang}
                       onChange={(e) => setGenerateSourceLang(e.target.value)}
                     >
-                      <option value="Ancient Greek">Lingua Graeca</option>
-                      <option value="Latin">Lingua Latina</option>
+                      {getSourceLanguages().map(l => (
+                        <option key={l.code} value={l.code}>{l.flagEmoji} {l.nameFrench}</option>
+                      ))}
                     </select>
                   </div>
                   <div className="form-group" style={{ flex: 1 }}>
@@ -905,9 +1593,9 @@ export default function Home() {
                       value={generateTargetLang}
                       onChange={(e) => setGenerateTargetLang(e.target.value)}
                     >
-                      <option value="Latin">Lingua Latina</option>
-                      <option value="French">Français</option>
-                      <option value="English">English</option>
+                      {getTargetLanguages().map(l => (
+                        <option key={l.code} value={l.code}>{l.flagEmoji} {l.nameFrench}</option>
+                      ))}
                     </select>
                   </div>
                 </div>

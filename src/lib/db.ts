@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { WeeklyPlannerState, DEFAULT_WEEKLY_PLAN } from './planner';
 
 // Define the interface for a stored text
 export interface TextItem {
@@ -31,7 +32,7 @@ try {
   const dbPath = path.join(process.cwd(), 'database.db');
   dbInstance = new Database(dbPath);
   
-  // Create table if it doesn't exist
+  // Create tables if they don't exist
   dbInstance.exec(`
     CREATE TABLE IF NOT EXISTS texts (
       id TEXT PRIMARY KEY,
@@ -42,6 +43,10 @@ try {
       hasInterlinear INTEGER DEFAULT 0,
       wordCount INTEGER DEFAULT 0,
       content TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS planner (
+      key TEXT PRIMARY KEY,
+      data TEXT NOT NULL
     );
   `);
   console.log("Successfully initialized SQLite database.");
@@ -212,6 +217,63 @@ export const db = {
       }
     }
     return false;
+  },
+
+  // Get Weekly Planner state
+  getPlannerState: async (): Promise<WeeklyPlannerState> => {
+    if (!useJsonFallback && dbInstance) {
+      try {
+        const stmt = dbInstance.prepare('SELECT data FROM planner WHERE key = ?');
+        const row = stmt.get('user_planner');
+        if (row && row.data) {
+          return JSON.parse(row.data);
+        }
+      } catch (err) {
+        console.error("SQLite planner query failed, falling back to JSON:", err);
+      }
+    }
+
+    // JSON fallback
+    const plannerFilePath = path.join(process.cwd(), 'data', 'planner.json');
+    if (fs.existsSync(plannerFilePath)) {
+      try {
+        const raw = fs.readFileSync(plannerFilePath, 'utf-8');
+        return JSON.parse(raw);
+      } catch (e) {
+        console.error("Error reading planner.json:", e);
+      }
+    }
+    return DEFAULT_WEEKLY_PLAN;
+  },
+
+  // Save Weekly Planner state
+  savePlannerState: async (state: WeeklyPlannerState): Promise<boolean> => {
+    if (!useJsonFallback && dbInstance) {
+      try {
+        const stmt = dbInstance.prepare(`
+          INSERT INTO planner (key, data) VALUES (?, ?)
+          ON CONFLICT(key) DO UPDATE SET data = excluded.data
+        `);
+        stmt.run('user_planner', JSON.stringify(state));
+        return true;
+      } catch (err) {
+        console.error("SQLite save planner failed, falling back to JSON:", err);
+      }
+    }
+
+    // JSON fallback
+    const dataDir = path.join(process.cwd(), 'data');
+    if (!fs.existsSync(dataDir)) {
+      fs.mkdirSync(dataDir, { recursive: true });
+    }
+    const plannerFilePath = path.join(dataDir, 'planner.json');
+    try {
+      fs.writeFileSync(plannerFilePath, JSON.stringify(state, null, 2), 'utf-8');
+      return true;
+    } catch (e) {
+      console.error("Error saving planner.json:", e);
+      return false;
+    }
   }
 };
 
