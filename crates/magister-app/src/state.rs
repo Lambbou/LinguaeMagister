@@ -5,17 +5,101 @@ use magister_core::languages::{source_languages, target_languages, LanguageInfo}
 use magister_core::leitner::{
     compute_box_stats, select_round_questions, update_question_box, LeitnerBoxStats, LeitnerState,
 };
+use magister_core::roman_calendar::{months_for_era, CalendarEra};
 use magister_core::{ExerciseBank, ExerciseKind, GrammarExercise};
 
-/// Les 5 espaces de travail de Linguae Magister.
+/// Les 6 espaces de travail de Linguae Magister.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ActiveTab {
     #[default]
     Home,
     Reader,
     Planner,
+    RomanCalendar,
     Declensions,
     Conjugations,
+}
+
+/// État interactif de l'activité `Fasti Romani` (Calendrier Romain).
+#[derive(Debug, Clone)]
+pub struct RomanCalendarState {
+    pub era: CalendarEra,
+    pub auc_year: u32,
+    pub month_index: usize,
+    pub selected_day: u8,
+}
+
+impl Default for RomanCalendarState {
+    fn default() -> Self {
+        // Initialisé sur la date courante : 28 novembre 2026 = MMDCCLXXIX a.U.c.
+        Self {
+            era: CalendarEra::AugustanModern,
+            auc_year: 2779,
+            month_index: 10, // November
+            selected_day: 28,
+        }
+    }
+}
+
+impl RomanCalendarState {
+    /// Change l'époque historique via le curseur tout en préservant intelligemment le mois correspondant
+    /// (y compris *Quintilis <-> Iulius* et *Sextilis <-> Augustus*) et en ajustant le numéro du jour.
+    pub fn set_era(&mut self, new_era: CalendarEra) {
+        if self.era == new_era {
+            return;
+        }
+        let old_months = months_for_era(self.era, self.auc_year);
+        let prev_name = old_months
+            .get(self.month_index)
+            .map(|m| m.name_nominative)
+            .unwrap_or("Martius");
+
+        self.era = new_era;
+        self.auc_year = new_era.default_auc_year();
+
+        let new_months = months_for_era(self.era, self.auc_year);
+        let mapped_idx = new_months
+            .iter()
+            .position(|m| {
+                m.name_nominative == prev_name
+                    || matches!(
+                        (prev_name, m.name_nominative),
+                        ("Quintilis", "Iulius")
+                            | ("Iulius", "Quintilis")
+                            | ("Sextilis", "Augustus")
+                            | ("Augustus", "Sextilis")
+                    )
+            })
+            .unwrap_or(0);
+
+        self.month_index = mapped_idx;
+        let max_day = new_months
+            .get(self.month_index)
+            .map(|m| m.days)
+            .unwrap_or(1);
+        self.selected_day = self.selected_day.clamp(1, max_day);
+    }
+
+    pub fn set_month(&mut self, idx: usize) {
+        let months = months_for_era(self.era, self.auc_year);
+        if idx < months.len() {
+            self.month_index = idx;
+            self.selected_day = self.selected_day.clamp(1, months[idx].days);
+        }
+    }
+
+    pub fn adjust_year(&mut self, delta: i32) {
+        let next = (self.auc_year as i64 + i64::from(delta)).clamp(1, 4999) as u32;
+        self.auc_year = next;
+        let months = months_for_era(self.era, self.auc_year);
+        if let Some(m) = months.get(self.month_index) {
+            self.selected_day = self.selected_day.clamp(1, m.days);
+        }
+    }
+
+    pub fn jump_to_hodie(&mut self) {
+        *self = Self::default();
+    }
 }
 
 /// Option de langue affichée dans les listes déroulantes (`pick_list`).
@@ -76,7 +160,6 @@ pub struct QuizSession {
 }
 
 impl QuizSession {
-    /// Démarre une nouvelle ronde de 10 questions pondérées pour une langue et un type d'exercice donnés.
     pub fn start_round(
         kind: ExerciseKind,
         language_code: &str,
@@ -121,8 +204,6 @@ impl QuizSession {
         }
     }
 
-    /// Enregistre le choix QCM de l'utilisateur, met à jour la boîte Leitner et retourne `(exercise_id, new_box)`
-    /// pour persistance immédiate dans `DualStorage`.
     pub fn submit_answer(
         &mut self,
         option_idx: usize,
@@ -155,7 +236,6 @@ impl QuizSession {
         Some((ex_id, new_box))
     }
 
-    /// Passe à la question suivante ou clôture la session au bout des 10 questions.
     pub fn advance(&mut self) {
         self.show_result = false;
         self.selected_option = None;
@@ -181,6 +261,7 @@ pub enum ImportMode {
     #[default]
     RawText,
     JsonFile,
+    PhotoOcr,
 }
 
 /// Fenêtre modale active superposée à l'espace de travail.
@@ -194,6 +275,8 @@ pub enum ActiveModal {
         source_lang: LanguageChoice,
         target_lang: LanguageChoice,
         selected_json_path: Option<PathBuf>,
+        selected_image_paths: Vec<PathBuf>,
+        api_key_override: String,
         error: Option<String>,
     },
     Generate {

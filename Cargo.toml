@@ -13,6 +13,7 @@ authors = ["LinguaeMagister Contributors"]
 repository = "https://github.com/LinguaeMagister"
 
 [workspace.dependencies]
+base64 = "0.22"
 embed-resource = "3.0"
 iced = { version = "0.13", features = ["tokio", "advanced", "image", "svg"] }
 rand = "0.8"

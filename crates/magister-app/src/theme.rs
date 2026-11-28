@@ -466,6 +466,51 @@ pub fn btn_qcm_option(
     }
 }
 
+/// Style de cellule journalière cliquable dans les *Fasti Romani*.
+pub fn btn_calendar_day(
+    p: Palette,
+    is_selected: bool,
+    is_cardinal: bool,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| {
+        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        let bg = if is_selected {
+            p.accent
+        } else if hovered {
+            p.bg_hover
+        } else if is_cardinal {
+            p.accent_light
+        } else {
+            p.bg_card
+        };
+
+        let fg = if is_selected {
+            p.text_on_accent
+        } else if is_cardinal {
+            p.accent
+        } else {
+            p.text_main
+        };
+
+        let border_color = if is_selected || is_cardinal || hovered {
+            p.accent
+        } else {
+            p.border
+        };
+
+        button::Style {
+            background: Some(Background::Color(bg)),
+            text_color: fg,
+            border: Border {
+                color: border_color,
+                width: if is_selected { 2.0 } else { 1.0 },
+                radius: 8.0.into(),
+            },
+            shadow: Shadow::default(),
+        }
+    }
+}
+
 /// Style de badge pour les 5 boîtes Leitner (`B1`..`B5`).
 pub fn leitner_box_badge(p: Palette, box_num: u8) -> impl Fn(&Theme) -> container::Style {
     move |_| {

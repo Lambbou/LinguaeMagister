@@ -44,7 +44,8 @@ LinguaeMagister/
 │   │       ├── text_ops.rs           # Segmentation texte brut -> tokens, ponctuation, fusion
 │   │       ├── leitner.rs            # Répétition espacée à 5 boîtes & tirage pondéré sans remise
 │   │       ├── exercises.rs          # Chargement statique et validation des 900 exercices JSON
-│   │       ├── gemini.rs             # Client asynchrone Gemini (reqwest + JSON Schema + chunking)
+│   │       ├── roman_calendar.rs     # Moteur historique & philologique des Fasti Romani (4 époques, AUC)
+│   │       ├── gemini.rs             # Client asynchrone Gemini (génération, gloses par lots & Vision OCR)
 │   │       └── storage/
 │   │           ├── mod.rs            # Trait StorageBackend & orchestrateur DualStorage
 │   │           ├── sqlite.rs         # Backend principal rusqlite (feature bundled)
@@ -52,13 +53,14 @@ LinguaeMagister/
 │   └── magister-app/                 # Exécutable Desktop GPU (Iced 0.13)
 │       └── src/
 │           ├── main.rs               # Point d'entrée, état global MagisterApp, tâches Tokio
-│           ├── state.rs              # ActiveTab, QuizSession, ActiveModal, LanguageChoice
+│           ├── state.rs              # ActiveTab, RomanCalendarState, QuizSession, ActiveModal
 │           ├── theme.rs              # Palettes Parchemin (Lux) & Cuivre (Nox), styles de widgets
 │           └── views/
 │               ├── header.rs         # Barre de navigation globale en latin
 │               ├── home.rs           # Portail Atrium
 │               ├── reader.rs         # Lectio Litterarum & flux interlinéaire
-│               ├── modals.rs         # 5 modales superposées (stack! + opaque)
+│               ├── calendar.rs       # Fasti Romani (phrase latine, slider historique, grille cliquable)
+│               ├── modals.rs         # Modales superposées (dont import OCR multi-photos Ex Imaginibus)
 │               ├── planner.rs        # Ordo Hebdomadalis sur 7 jours
 │               └── quiz.rs           # Arène QCM partagée (Déclinaisons & Conjugaisons)
 └── data/

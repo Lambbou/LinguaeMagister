@@ -15,6 +15,7 @@ use crate::Message;
 pub struct HomeViewProps<'a> {
     pub texts_count: usize,
     pub planner: &'a WeeklyPlannerState,
+    pub current_roman_date_short: String,
     pub mastered_declensions: usize,
     pub mastered_conjugations: usize,
     pub palette: Palette,
@@ -67,8 +68,17 @@ pub fn view_home<'a>(props: HomeViewProps<'a>) -> Element<'a, Message> {
             ActiveTab::Planner,
             p,
         ),
+        portal_card(
+            "🏺",
+            "Fasti Romani",
+            "Explora Kalendas, Nonas et Idus atque evolutionem calendarii a decem mensibus \
+             Romuli usque ad reformationem Iulianam (a.U.c.).",
+            format!("{} • Aperi Fastos →", props.current_roman_date_short),
+            ActiveTab::RomanCalendar,
+            p,
+        ),
     ]
-    .spacing(20)
+    .spacing(18)
     .width(Length::Fill);
 
     let row2 = row![

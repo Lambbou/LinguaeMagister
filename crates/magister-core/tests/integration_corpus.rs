@@ -13,6 +13,10 @@ use magister_core::storage::sqlite::SqliteStorage;
 use magister_core::text_ops::{
     create_document_from_raw, is_pure_punctuation, merge_documents, reconstruct_raw_text,
 };
+use magister_core::roman_calendar::{
+    auc_to_civil_year, build_month_days, civil_to_auc_year, format_civil_year_latin, is_leap_year,
+    months_for_era, to_roman_numeral, CalendarEra, RomanDayKind,
+};
 use magister_core::{
     get_language, get_language_label, ActiveStorageMode, DayId, Difficulty, DualStorage,
     ExerciseBank, LeitnerState, StorageBackend,
@@ -228,4 +232,85 @@ fn dual_storage_falls_back_to_json_when_sqlite_path_is_unavailable() {
 
     assert!(dual.delete_text(&doc.id).unwrap());
     assert!(dual.get_text(&doc.id).unwrap().is_none());
+}
+
+#[test]
+fn roman_calendar_models_all_four_eras_inclusive_counting_auc_and_bis_sextum() {
+    // 1. Correspondance Varronienne AUC <-> Grégorien / Julien (sans an 0)
+    assert_eq!(auc_to_civil_year(1), (753, false));
+    assert_eq!(format_civil_year_latin(1), "753 a.Chr.n.");
+    assert_eq!(auc_to_civil_year(710), (44, false));
+    assert_eq!(auc_to_civil_year(753), (1, false));
+    assert_eq!(auc_to_civil_year(754), (1, true));
+    assert_eq!(auc_to_civil_year(2779), (2026, true));
+    assert_eq!(format_civil_year_latin(2779), "2026 p.Chr.n.");
+    assert_eq!(civil_to_auc_year(753, false), 1);
+    assert_eq!(civil_to_auc_year(44, false), 710);
+    assert_eq!(civil_to_auc_year(2026, true), 2779);
+    assert_eq!(to_roman_numeral(2779), "MMDCCLXXIX");
+
+    // 2. Ère I — Calendrier archaïque de Romulus : 10 mois = 304 jours (Martius -> December)
+    let romulean = months_for_era(CalendarEra::ArchaicRomulean, 1);
+    assert_eq!(romulean.len(), 10);
+    assert_eq!(romulean[0].name_nominative, "Martius");
+    assert_eq!(romulean[9].name_nominative, "December");
+    let romulean_total: u32 = romulean.iter().map(|m| u32::from(m.days)).sum();
+    assert_eq!(romulean_total, 304);
+
+    // 3. Ère II — Calendrier républicain de Numa : 12 mois = 355 jours ; Novembre a 29 jours
+    let republican = months_for_era(CalendarEra::RepublicanNuma, 691);
+    assert_eq!(republican.len(), 12);
+    let rep_total: u32 = republican.iter().map(|m| u32::from(m.days)).sum();
+    assert_eq!(rep_total, 355);
+    // En Novembre républicain (29 jours) :
+    // - le 28 novembre est `ante diem tertium Kalendas Decembres` (28, 29, 1er déc. = 3 jours inclusifs),
+    // - et le 29 novembre est `pridie Kalendas Decembres`.
+    let rep_nov_days = build_month_days(CalendarEra::RepublicanNuma, 691, 10);
+    assert_eq!(rep_nov_days.len(), 29);
+    assert_eq!(rep_nov_days[27].day_of_month, 28);
+    assert_eq!(rep_nov_days[27].kind, RomanDayKind::AnteDiemKalendas(3));
+    assert_eq!(
+        rep_nov_days[27].latin_date_formula,
+        "ante diem tertium Kalendas Decembres"
+    );
+    assert_eq!(rep_nov_days[28].day_of_month, 29);
+    assert_eq!(rep_nov_days[28].kind, RomanDayKind::PridieKalendas);
+    assert_eq!(rep_nov_days[28].latin_date_formula, "pridie Kalendas Decembres");
+
+    // 4. Ère III — Réforme de Jules César (710 a.U.c. = 44 a.Chr.n.) : Iulius + Sextilis, Ides de Mars
+    let julian = months_for_era(CalendarEra::JulianCaesar, 710);
+    assert_eq!(julian[6].name_nominative, "Iulius");
+    assert_eq!(julian[7].name_nominative, "Sextilis");
+    let mar_44bc = build_month_days(CalendarEra::JulianCaesar, 710, 2);
+    let ides_mar = &mar_44bc[14]; // 15 mars
+    assert_eq!(ides_mar.day_of_month, 15);
+    assert_eq!(ides_mar.kind, RomanDayKind::Idus);
+    assert_eq!(ides_mar.latin_date_formula, "Idibus Martiis");
+    assert!(ides_mar.hero_sentence_latin.contains("DCCX"));
+    assert!(ides_mar.hero_sentence_latin.contains("44 a.Chr.n."));
+
+    // 5. Ère IV — Auguste & époque moderne : 28 novembre 2026 (2779 a.U.c.) = `ante diem quartum Kalendas Decembres`
+    let aug_months = months_for_era(CalendarEra::AugustanModern, 2779);
+    assert_eq!(aug_months[6].name_nominative, "Iulius");
+    assert_eq!(aug_months[7].name_nominative, "Augustus");
+    let nov_2026 = build_month_days(CalendarEra::AugustanModern, 2779, 10);
+    assert_eq!(nov_2026.len(), 30);
+    let nov_28 = &nov_2026[27];
+    assert_eq!(nov_28.day_of_month, 28);
+    assert_eq!(nov_28.kind, RomanDayKind::AnteDiemKalendas(4));
+    assert_eq!(nov_28.latin_date_formula, "ante diem quartum Kalendas Decembres");
+
+    // 6. Année bissextile (2024 p.Chr.n. = 2777 a.U.c.) : Février de 29 jours avec `ante diem bis sextum Kalendas Martias` le 24
+    assert!(is_leap_year(CalendarEra::AugustanModern, 2777));
+    assert!(!is_leap_year(CalendarEra::AugustanModern, 2779));
+    let feb_2024 = build_month_days(CalendarEra::AugustanModern, 2777, 1);
+    assert_eq!(feb_2024.len(), 29);
+    assert_eq!(feb_2024[23].day_of_month, 24);
+    assert_eq!(feb_2024[23].kind, RomanDayKind::BisSextumKalendas);
+    assert_eq!(
+        feb_2024[23].latin_date_formula,
+        "ante diem bis sextum Kalendas Martias"
+    );
+    assert_eq!(feb_2024[24].day_of_month, 25);
+    assert_eq!(feb_2024[24].kind, RomanDayKind::AnteDiemKalendas(6));
 }
