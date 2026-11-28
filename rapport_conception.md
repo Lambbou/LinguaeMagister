@@ -1,5 +1,8 @@
 # Rapport de Conception : LinguaeMagister
 
+> [!NOTE]
+> **Note historique & architecture actuelle** : Les sections 1 à 7 ci-dessous constituent l'étude de conception initiale (`v0.1.0`, prototype Web Next.js). Depuis la **`v0.2.0+`**, Linguae Magister a été intégralement réécrit en **application de bureau native 100 % Rust** (`Iced` GPU + `rusqlite` embarqué) tout en préservant fidèlement la charte humaniste définie ici. Voir la **[Section 8](#8-évolution-majeure-v020--architecture-desktop-native-100--rust)** en fin de document ainsi que [documentation.md](documentation.md) pour l'architecture en production.
+
 Ce document présente l'étude de cas et l'architecture technique de **LinguaeMagister**, une application de lecture immersive destinée aux apprenants de langues anciennes (principalement le grec ancien et le latin). L'objectif de l'application est d'offrir une expérience de lecture fluide, agréable et à forte sensibilité humaniste, tout en intégrant des technologies modernes comme les modèles de langage (LLM) pour l'enrichissement des textes.
 
 ---
@@ -309,5 +312,18 @@ Afin de valider la conception avant le développement complet, nous préconisons
 4.  **Documentation d'installation et d'utilisation :** Rédaction d'un guide complet et très clair reprenant les prérequis (Node.js, clé API Gemini), la procédure d'installation (`npm install`) et de démarrage, ainsi que le manuel d'utilisation de l'interface en latin.
 
 ---
-*Rapport rédigé par Antigravity pour le projet LinguaeMagister.*
+
+## 8. Évolution Majeure (`v0.2.0+`) — Architecture Desktop Native 100 % Rust
+
+Afin d'affranchir l'application de toute dépendance à Node.js, au navigateur et aux modules natifs externes, le projet a fait l'objet d'une réécriture complète en **Rust** structurée en deux crates (`magister-core` et `magister-app`) :
+
+* **Rendu GPU natif & typographie hors-ligne (`Iced 0.13`)** : les polices *Cardo* et *Outfit* ainsi que le sceau vectoriel *Sigillum Aldinum* (`SVG`) sont embarqués directement dans l'exécutable. Le façonnage OpenType (`Shaping::Advanced` via `cosmic-text` / `rustybuzz`) assure un rendu exact du grec polytonique, et l'interlignage zéro *layout shift* est garanti géométriquement par commutation chromatique vers `Color::TRANSPARENT`.
+* **Nouveaux ateliers pédagogiques** :
+  * **900 exercices grammaticaux** (400 déclinaisons et 500 conjugaisons en 5 langues) pilotés par répétition espacée (**Leitner** à 5 boîtes) et planificateur hebdomadaire (*Ordo Hebdomadalis*).
+  * **`Fasti Romani`** : calendrier romain interactif cliquable retraçant l'évolution de l'année romaine de Romulus (10 mois) à Jules César et Auguste (dates **AUC** et équivalent grégorien).
+  * **`Ex Imaginibus`** : extraction OCR multimodale et création automatique de l'interligne à partir d'une ou plusieurs photographies de pages (y compris d'ouvrages anciens).
+* **Persistance isolée & mises à jour sécurisées** : SQLite compilé statiquement (`rusqlite` `bundled`) avec migrations versionnées (`PRAGMA user_version`), sauvegardes automatiques dans `backups/`, séparation stricte des données utilisateur (`%APPDATA%\LinguaeMagister` sous Windows, `~/.local/share/linguae-magister` sous Linux XDG), installateurs natifs (`Inno Setup` / `install.sh`) et vérificateur de mises à jour GitHub Releases contrôlé par **SHA-256**.
+
+---
+*Rapport rédigé et mis à jour par Antigravity pour le projet LinguaeMagister.*
 
