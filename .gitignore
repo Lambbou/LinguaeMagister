@@ -7,10 +7,13 @@
 .env.local
 .env.*.local
 
-# SQLite runtime files
+# SQLite runtime & local backup/dist directories
 *.db-shm
 *.db-wal
 *.db-journal
+/backups/
+/updates/
+/dist/
 
 # Legacy Node.js / Next.js artifacts
 node_modules/

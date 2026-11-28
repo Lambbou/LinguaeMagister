@@ -9,8 +9,27 @@ use serde_json::Value;
 use crate::error::{MagisterError, Result};
 use crate::leitner::LeitnerState;
 use crate::models::{TextDocument, TextSummary, WeeklyPlannerState};
+use crate::paths::AppStorageLayout;
 use crate::storage::json_fs::JsonFileStorage;
 use crate::storage::sqlite::SqliteStorage;
+
+/// Corpus officiel embarqué directement dans le binaire afin qu'une installation autonome
+/// (Windows `.exe` ou Linux `~/.local/bin`) dispose immédiatement des 3 œuvres de référence
+/// sans dépendre de fichiers externes ni écraser la base lors d'une mise à jour.
+const EMBEDDED_CORPUS: &[(&str, &str)] = &[
+    (
+        "cicero-de-oratore-1",
+        include_str!("../../../../De_Oratore_1.json"),
+    ),
+    (
+        "29207847-a62d-4f09-b771-a8db7b3b0c8f",
+        include_str!("../../../../data/texts/29207847-a62d-4f09-b771-a8db7b3b0c8f.json"),
+    ),
+    (
+        "870d7ffe-84fa-4129-bcb8-66bf8d5e61a6",
+        include_str!("../../../../data/texts/870d7ffe-84fa-4129-bcb8-66bf8d5e61a6.json"),
+    ),
+];
 
 /// Contrat unifié de persistance pour Linguae Magister.
 pub trait StorageBackend: Send + Sync {
@@ -50,6 +69,9 @@ pub trait StorageBackend: Send + Sync {
     fn get_leitner_state(&self) -> Result<LeitnerState>;
     fn set_leitner_box(&self, exercise_id: &str, box_num: u8) -> Result<()>;
     fn save_leitner_state(&self, state: &LeitnerState) -> Result<()>;
+
+    fn has_seeded_item(&self, item_id: &str) -> Result<bool>;
+    fn mark_seeded_item(&self, item_id: &str) -> Result<()>;
 }
 
 /// Mode actif du moteur `DualStorage`.
@@ -64,6 +86,7 @@ pub enum ActiveStorageMode {
 pub struct BootstrapReport {
     pub active_mode: Option<ActiveStorageMode>,
     pub seeded_default_text: bool,
+    pub seeded_embedded_count: usize,
     pub imported_from_scan: usize,
 }
 
@@ -75,10 +98,38 @@ pub struct DualStorage {
 }
 
 impl DualStorage {
-    /// Initialise le double moteur à partir du chemin `database.db` et du dossier `data/`.
+    /// Initialise le double moteur à partir du chemin `database.db` et du dossier de secours JSON.
+    /// Propage explicitement `DatabaseNewerThanApp` afin de ne jamais masquer une base plus récente.
     pub fn open(db_path: impl AsRef<Path>, data_dir: impl AsRef<Path>) -> Result<Self> {
-        let json_fallback = JsonFileStorage::new(&data_dir)?;
-        let sqlite = SqliteStorage::open(db_path).ok();
+        let backups_dir = db_path
+            .as_ref()
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join("backups");
+        Self::open_with_backups(db_path, data_dir, Some(&backups_dir))
+    }
+
+    /// Initialise le double moteur à partir d'une disposition complète [`AppStorageLayout`].
+    pub fn open_layout(layout: &AppStorageLayout) -> Result<Self> {
+        layout.ensure_dirs()?;
+        Self::open_with_backups(
+            &layout.db_path,
+            &layout.json_fallback_dir,
+            Some(&layout.backups_dir),
+        )
+    }
+
+    pub fn open_with_backups(
+        db_path: impl AsRef<Path>,
+        json_fallback_dir: impl AsRef<Path>,
+        backups_dir: Option<&Path>,
+    ) -> Result<Self> {
+        let json_fallback = JsonFileStorage::new(&json_fallback_dir)?;
+        let sqlite = match SqliteStorage::open_with_backups(db_path, backups_dir) {
+            Ok(s) => Some(s),
+            Err(e @ MagisterError::DatabaseNewerThanApp { .. }) => return Err(e),
+            Err(_) => None,
+        };
         Ok(Self {
             sqlite,
             json_fallback,
@@ -94,7 +145,48 @@ impl DualStorage {
         }
     }
 
-    /// Exécute la séquence d'amorçage fidèle à `db.ts` :
+    /// Séquence d'amorçage complète utilisée par l'application installée ou en développement :
+    /// 1. Insère de façon idempotente les textes officiels embarqués (`seeded_items`) jamais vus auparavant,
+    ///    sans jamais écraser les textes existants ni réinsérer un texte supprimé par l'utilisateur.
+    /// 2. Scanne optionnellement `layout.scan_texts_dir` pour importer tout nouveau `.json` déposé par l'utilisateur.
+    pub fn bootstrap_layout(&self, layout: &AppStorageLayout) -> Result<BootstrapReport> {
+        let mut report = self.bootstrap(
+            layout.legacy_seed_file.as_deref(),
+            layout.scan_texts_dir.as_deref(),
+        )?;
+        report.seeded_embedded_count = self.seed_embedded_corpus()?;
+        Ok(report)
+    }
+
+    /// Insère de façon idempotente le corpus officiel embarqué via la table `seeded_items`.
+    pub fn seed_embedded_corpus(&self) -> Result<usize> {
+        // S'assurer que tout texte déjà présent en base (ex. importé par `bootstrap`) est marqué dans `seeded_items`
+        for summary in self.list_texts()? {
+            if !self.has_seeded_item(&summary.id)? {
+                self.mark_seeded_item(&summary.id)?;
+            }
+        }
+
+        let mut inserted = 0_usize;
+        for &(canonical_id, raw_json) in EMBEDDED_CORPUS {
+            if self.has_seeded_item(canonical_id)? {
+                continue;
+            }
+            if self.get_text(canonical_id)?.is_none() {
+                let mut doc: TextDocument = serde_json::from_str(raw_json)?;
+                if doc.id.trim().is_empty() {
+                    doc.id = canonical_id.to_string();
+                }
+                doc.normalize(Some(canonical_id));
+                self.save_text(&doc)?;
+                inserted += 1;
+            }
+            self.mark_seeded_item(canonical_id)?;
+        }
+        Ok(inserted)
+    }
+
+    /// Exécute la séquence d'amorçage historique sur fichiers externes :
     /// 1. Si la bibliothèque est vide et que `seed_file` (`De_Oratore_1.json`) existe, l'importe avec l'ID `"cicero-de-oratore-1"`.
     /// 2. Parcourt récursivement `scan_dir` (`data/texts` ou `data/`) pour importer tout fichier texte `.json` non encore enregistré.
     pub fn bootstrap(
@@ -105,6 +197,7 @@ impl DualStorage {
         let mut report = BootstrapReport {
             active_mode: Some(self.active_mode()),
             seeded_default_text: false,
+            seeded_embedded_count: 0,
             imported_from_scan: 0,
         };
 
@@ -117,6 +210,7 @@ impl DualStorage {
                 }
                 seed_doc.normalize(Some("cicero-de-oratore-1"));
                 self.save_text(&seed_doc)?;
+                let _ = self.mark_seeded_item(&seed_doc.id);
                 report.seeded_default_text = true;
             }
         }
@@ -132,7 +226,6 @@ impl DualStorage {
                 let Ok(val) = serde_json::from_str::<Value>(&raw) else {
                     continue;
                 };
-                // Seuls les objets JSON possédant un champ `content` sont des textes Linguae Magister
                 if !val.is_object() || val.get("content").is_none() {
                     continue;
                 }
@@ -144,6 +237,7 @@ impl DualStorage {
 
                 if self.get_text(&doc.id)?.is_none() {
                     self.save_text(&doc)?;
+                    let _ = self.mark_seeded_item(&doc.id);
                     report.imported_from_scan += 1;
                 }
             }
@@ -162,7 +256,6 @@ fn collect_json_files_ignoring_exercises(dir: &Path, out: &mut Vec<PathBuf>) -> 
     for entry in entries {
         let path = entry.path();
         if path.is_dir() {
-            // Ignorer le sous-dossier des exercices grammaticaux statiques
             if path.file_name().and_then(|n| n.to_str()) == Some("exercises") {
                 continue;
             }
@@ -254,5 +347,23 @@ impl StorageBackend for DualStorage {
             }
         }
         self.json_fallback.save_leitner_state(state)
+    }
+
+    fn has_seeded_item(&self, item_id: &str) -> Result<bool> {
+        if let Some(sqlite) = &self.sqlite {
+            if let Ok(v) = sqlite.has_seeded_item(item_id) {
+                return Ok(v);
+            }
+        }
+        self.json_fallback.has_seeded_item(item_id)
+    }
+
+    fn mark_seeded_item(&self, item_id: &str) -> Result<()> {
+        if let Some(sqlite) = &self.sqlite {
+            if sqlite.mark_seeded_item(item_id).is_ok() {
+                return Ok(());
+            }
+        }
+        self.json_fallback.mark_seeded_item(item_id)
     }
 }

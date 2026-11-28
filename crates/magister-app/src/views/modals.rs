@@ -6,12 +6,12 @@ use iced::widget::{
 };
 use iced::{Alignment, Background, Element, Length};
 
-use magister_core::TextSummary;
+use magister_core::{AppStorageLayout, TextSummary, UpdateInfo, APP_VERSION};
 
 use crate::state::{ActiveModal, ImportMode, LanguageChoice};
 use crate::theme::{
-    btn_danger, btn_primary, btn_secondary, card_style, input_style, Palette, SANS_REGULAR,
-    SANS_SEMIBOLD, SERIF_BOLD,
+    badge_style, btn_danger, btn_primary, btn_secondary, card_style, input_style, Palette,
+    SANS_REGULAR, SANS_SEMIBOLD, SERIF_BOLD,
 };
 use crate::Message;
 
@@ -21,6 +21,8 @@ pub struct ModalViewProps<'a> {
     pub raw_import_editor: &'a text_editor::Content,
     pub ocr_instructions_editor: &'a text_editor::Content,
     pub generate_prompt_editor: &'a text_editor::Content,
+    pub available_update: Option<&'a UpdateInfo>,
+    pub storage_layout: &'a AppStorageLayout,
     pub is_busy: bool,
     pub has_env_api_key: bool,
     pub palette: Palette,
@@ -94,6 +96,20 @@ pub fn view_active_modal<'a>(props: ModalViewProps<'a>) -> Option<Element<'a, Me
             p,
         ),
         ActiveModal::ConfirmDelete { title, .. } => view_delete_modal(title, props.is_busy, p),
+        ActiveModal::Update {
+            checking,
+            downloading,
+            status_note,
+            error,
+        } => view_update_modal(
+            *checking,
+            *downloading,
+            status_note.as_deref(),
+            error.as_deref(),
+            props.available_update,
+            props.storage_layout,
+            p,
+        ),
     };
 
     let backdrop = opaque(
@@ -748,6 +764,258 @@ fn view_delete_modal<'a>(title: &'a str, is_busy: bool, p: Palette) -> Element<'
         footer
     ])
     .width(Length::Fixed(440.0))
+    .style(card_style(p, 12.0))
+    .into()
+}
+
+fn view_update_modal<'a>(
+    checking: bool,
+    downloading: bool,
+    status_note: Option<&'a str>,
+    error: Option<&'a str>,
+    available_update: Option<&'a UpdateInfo>,
+    storage_layout: &'a AppStorageLayout,
+    p: Palette,
+) -> Element<'a, Message> {
+    let busy = checking || downloading;
+    let header = modal_header("Renovatio Programmatis", busy, p);
+
+    let data_safety_box = container(
+        column![
+            text("TUTELA TABULARIORUM (DATABASE)")
+                .font(SANS_SEMIBOLD)
+                .size(10)
+                .color(p.accent)
+                .shaping(text::Shaping::Advanced),
+            text(format!(
+                "Modus : {}   •   Versio praesens : v{APP_VERSION}",
+                storage_layout.mode.label_latin()
+            ))
+            .font(SANS_SEMIBOLD)
+            .size(12)
+            .color(p.text_main)
+            .shaping(text::Shaping::Advanced),
+            text(format!(
+                "Tabularium intactum : {}",
+                storage_layout.db_path.display()
+            ))
+            .font(SANS_REGULAR)
+            .size(11)
+            .color(p.text_muted)
+            .shaping(text::Shaping::Advanced),
+            text(
+                "Omnes textus, glosae interlineares et progressus Leitner extra fasciculum exsecutabilem servantur : nulla renovatio data tua delebit."
+            )
+            .font(SANS_REGULAR)
+            .size(11)
+            .color(p.text_muted)
+            .shaping(text::Shaping::Advanced),
+        ]
+        .spacing(4),
+    )
+    .width(Length::Fill)
+    .padding(12)
+    .style(badge_style(p, false));
+
+    let mut body_col = column![data_safety_box].spacing(12).width(Length::Fill);
+
+    if checking {
+        body_col = body_col.push(
+            text("Inquiritur nova versio in GitHub Releases...")
+                .font(SANS_SEMIBOLD)
+                .size(14)
+                .color(p.accent)
+                .shaping(text::Shaping::Advanced),
+        );
+    } else if let Some(upd) = available_update {
+        let asset_summary = if let Some(asset) = &upd.platform_asset {
+            let mb = (asset.size as f64) / (1024.0 * 1024.0);
+            let sha_tag = if upd.checksum_asset.is_some() {
+                "cum signo SHA-256"
+            } else {
+                "sine tabula SHA-256"
+            };
+            if asset.size > 0 {
+                format!("Fasciculus : {} ({mb:.1} MB, {sha_tag})", asset.name)
+            } else {
+                format!("Fasciculus : {} ({sha_tag})", asset.name)
+            }
+        } else {
+            "Fasciculus automaticus non inventus pro hoc systemate (aperi paginam GitHub)."
+                .to_string()
+        };
+
+        let notes_text = if upd.release_notes.is_empty() {
+            "Nullae adnotationes versionis additae sunt."
+        } else {
+            upd.release_notes.as_str()
+        };
+
+        body_col = body_col
+            .push(
+                container(
+                    column![
+                        text(format!("NOVA VERSIO PRAESTO EST : v{}", upd.latest_version))
+                            .font(SANS_SEMIBOLD)
+                            .size(12)
+                            .color(p.accent)
+                            .shaping(text::Shaping::Advanced),
+                        text(&upd.title)
+                            .font(SERIF_BOLD)
+                            .size(20)
+                            .color(p.text_main)
+                            .shaping(text::Shaping::Advanced),
+                        text(asset_summary)
+                            .font(SANS_REGULAR)
+                            .size(12)
+                            .color(p.text_muted)
+                            .shaping(text::Shaping::Advanced),
+                    ]
+                    .spacing(4),
+                )
+                .width(Length::Fill)
+                .padding(12)
+                .style(badge_style(p, true)),
+            )
+            .push(field_label("MUTATIONES & NOVITATES", p))
+            .push(
+                container(
+                    scrollable(
+                        text(notes_text)
+                            .font(SANS_REGULAR)
+                            .size(13)
+                            .color(p.text_main)
+                            .shaping(text::Shaping::Advanced),
+                    )
+                    .height(Length::Fixed(130.0))
+                    .width(Length::Fill),
+                )
+                .padding(12)
+                .width(Length::Fill)
+                .style(card_style(p, 8.0)),
+            );
+    } else {
+        body_col = body_col.push(
+            text(format!(
+                "Iam recentissima versione uteris (v{APP_VERSION})."
+            ))
+            .font(SANS_SEMIBOLD)
+            .size(14)
+            .color(p.success)
+            .shaping(text::Shaping::Advanced),
+        );
+    }
+
+    if downloading {
+        body_col = body_col.push(
+            text("Depromitur fasciculus institutionis et verificatur signum SHA-256...")
+                .font(SANS_SEMIBOLD)
+                .size(13)
+                .color(p.accent)
+                .shaping(text::Shaping::Advanced),
+        );
+    }
+
+    if let Some(note) = status_note {
+        body_col = body_col.push(
+            text(note)
+                .font(SANS_SEMIBOLD)
+                .size(13)
+                .color(p.success)
+                .shaping(text::Shaping::Advanced),
+        );
+    }
+
+    if let Some(err) = error {
+        body_col = body_col.push(
+            text(err)
+                .font(SANS_SEMIBOLD)
+                .size(13)
+                .color(p.danger)
+                .shaping(text::Shaping::Advanced),
+        );
+    }
+
+    let mut footer_row = row![
+        button(
+            text("Aperire Dossier Datorum")
+                .font(SANS_SEMIBOLD)
+                .size(12)
+                .shaping(text::Shaping::Advanced),
+        )
+        .on_press(Message::OpenUserDataDir)
+        .style(btn_secondary(p))
+        .padding([8, 12]),
+        horizontal_space(),
+        button(
+            text("Dimittere")
+                .font(SANS_SEMIBOLD)
+                .size(13)
+                .shaping(text::Shaping::Advanced),
+        )
+        .on_press_maybe((!busy).then_some(Message::CloseModal))
+        .style(btn_secondary(p))
+        .padding([8, 14]),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+
+    if let Some(upd) = available_update {
+        footer_row = footer_row.push(
+            button(
+                text("Aperire Paginam")
+                    .font(SANS_SEMIBOLD)
+                    .size(13)
+                    .shaping(text::Shaping::Advanced),
+            )
+            .on_press(Message::OpenReleaseWebPage)
+            .style(btn_secondary(p))
+            .padding([8, 14]),
+        );
+
+        if upd.platform_asset.is_some() {
+            footer_row = footer_row.push(
+                button(
+                    text(if downloading {
+                        "Renovatur..."
+                    } else {
+                        "↓ Depromere & Renovare"
+                    })
+                    .font(SANS_SEMIBOLD)
+                    .size(13)
+                    .shaping(text::Shaping::Advanced),
+                )
+                .on_press_maybe((!busy).then_some(Message::StartAssistedUpdate))
+                .style(btn_primary(p))
+                .padding([8, 16]),
+            );
+        }
+    } else {
+        footer_row = footer_row.push(
+            button(
+                text(if checking {
+                    "Inquiritur..."
+                } else {
+                    "↺ Inquirere Versionem"
+                })
+                .font(SANS_SEMIBOLD)
+                .size(13)
+                .shaping(text::Shaping::Advanced),
+            )
+            .on_press_maybe((!busy).then_some(Message::CheckForUpdatesNow))
+            .style(btn_primary(p))
+            .padding([8, 16]),
+        );
+    }
+
+    container(column![
+        header,
+        horizontal_rule(1),
+        container(body_col).padding(20),
+        horizontal_rule(1),
+        container(footer_row).padding([14, 20]),
+    ])
+    .width(Length::Fixed(610.0))
     .style(card_style(p, 12.0))
     .into()
 }

@@ -1,18 +1,21 @@
 use iced::widget::{button, container, horizontal_space, row, svg, text};
 use iced::{Alignment, Element, Length};
 
+use magister_core::{UpdateInfo, APP_VERSION};
+
 use crate::state::ActiveTab;
 use crate::theme::{
-    btn_nav_tab, btn_secondary, header_logo_svg, surface_sidebar, Palette, ThemeMode,
+    btn_nav_tab, btn_primary, btn_secondary, header_logo_svg, surface_sidebar, Palette, ThemeMode,
     SANS_SEMIBOLD, SERIF_BOLD,
 };
 use crate::Message;
 
 /// Barre de navigation globale supérieure intégralement en langue latine,
-/// arborant le sceau vectoriel SVG *Sigillum Aldinum* (netteté parfaite à toute résolution DPI).
+/// arborant le sceau vectoriel SVG *Sigillum Aldinum* et l'indicateur de mise à jour.
 pub fn view_global_header<'a>(
     active_tab: ActiveTab,
     theme_mode: ThemeMode,
+    available_update: Option<&'a UpdateInfo>,
     palette: Palette,
 ) -> Element<'a, Message> {
     let brand = button(
@@ -64,6 +67,30 @@ pub fn view_global_header<'a>(
     .spacing(5)
     .align_y(Alignment::Center);
 
+    let update_btn: Element<'a, Message> = if let Some(upd) = available_update {
+        button(
+            text(format!("↑ Nova Versio (v{})", upd.latest_version))
+                .font(SANS_SEMIBOLD)
+                .size(12)
+                .shaping(text::Shaping::Advanced),
+        )
+        .on_press(Message::OpenUpdateModal)
+        .style(btn_primary(palette))
+        .padding([6, 12])
+        .into()
+    } else {
+        button(
+            text(format!("v{APP_VERSION}"))
+                .font(SANS_SEMIBOLD)
+                .size(12)
+                .shaping(text::Shaping::Advanced),
+        )
+        .on_press(Message::OpenUpdateModal)
+        .style(btn_secondary(palette))
+        .padding([6, 11])
+        .into()
+    };
+
     let mode_label = match theme_mode {
         ThemeMode::ParchmentLight => "Nox",
         ThemeMode::CopperDark => "Lux",
@@ -79,10 +106,20 @@ pub fn view_global_header<'a>(
     .style(btn_secondary(palette))
     .padding([6, 14]);
 
+    let right_controls = row![update_btn, theme_btn]
+        .spacing(8)
+        .align_y(Alignment::Center);
+
     container(
-        row![brand, horizontal_space(), tabs, horizontal_space(), theme_btn]
-            .align_y(Alignment::Center)
-            .padding([0, 20]),
+        row![
+            brand,
+            horizontal_space(),
+            tabs,
+            horizontal_space(),
+            right_controls
+        ]
+        .align_y(Alignment::Center)
+        .padding([0, 20]),
     )
     .width(Length::Fill)
     .height(Length::Fixed(62.0))

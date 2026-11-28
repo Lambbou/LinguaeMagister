@@ -15,9 +15,11 @@ pub mod gemini;
 pub mod languages;
 pub mod leitner;
 pub mod models;
+pub mod paths;
 pub mod roman_calendar;
 pub mod storage;
 pub mod text_ops;
+pub mod updater;
 
 pub use error::{MagisterError, Result};
 pub use exercises::ExerciseBank;
@@ -28,8 +30,13 @@ pub use models::{
     DayId, DayPlan, Difficulty, ExerciseKind, GrammarExercise, Paragraph, TextDocument,
     TextSummary, Token, WeeklyPlannerState,
 };
+pub use paths::{resolve_app_paths, AppStorageLayout, RuntimeDataMode};
 pub use roman_calendar::{
     auc_to_civil_year, build_month_days, civil_to_auc_year, format_civil_year_latin, is_leap_year,
     months_for_era, to_roman_numeral, CalendarEra, RomanDayDetails, RomanDayKind, RomanMonthSpec,
 };
 pub use storage::{ActiveStorageMode, BootstrapReport, DualStorage, StorageBackend};
+pub use updater::{
+    launch_update_installer, open_in_system, sha256_hex, InstallerLaunchOutcome, SemVer,
+    TargetPlatform, UpdateClient, UpdateInfo, VerifiedUpdatePackage, APP_VERSION,
+};

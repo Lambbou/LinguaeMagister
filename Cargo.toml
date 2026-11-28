@@ -10,7 +10,7 @@ version = "0.2.0"
 edition = "2021"
 license = "MIT"
 authors = ["LinguaeMagister Contributors"]
-repository = "https://github.com/LinguaeMagister"
+repository = "https://github.com/Lambbou/LinguaeMagister"
 
 [workspace.dependencies]
 base64 = "0.22"

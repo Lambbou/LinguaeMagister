@@ -44,7 +44,9 @@ LinguaeMagister/
 │   │       ├── text_ops.rs           # Segmentation texte brut -> tokens, ponctuation, fusion
 │   │       ├── leitner.rs            # Répétition espacée à 5 boîtes & tirage pondéré sans remise
 │   │       ├── exercises.rs          # Chargement statique et validation des 900 exercices JSON
+│   │       ├── paths.rs              # Résolution OS (%APPDATA%, XDG Linux, Portable, DevWorkspace)
 │   │       ├── roman_calendar.rs     # Moteur historique & philologique des Fasti Romani (4 époques, AUC)
+│   │       ├── updater.rs            # Mises à jour GitHub Releases + SHA-256 FIPS 180-4 + installateur
 │   │       ├── gemini.rs             # Client asynchrone Gemini (génération, gloses par lots & Vision OCR)
 │   │       └── storage/
 │   │           ├── mod.rs            # Trait StorageBackend & orchestrateur DualStorage

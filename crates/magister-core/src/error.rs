@@ -27,6 +27,12 @@ pub enum MagisterError {
     #[error("Textus non inventus est ({0})")]
     NotFound(String),
 
+    #[error("Tabularium SQLite (versio {db_version}) recentius est quam programma (versio {app_version}). Quaeso renova Linguae Magister.")]
+    DatabaseNewerThanApp { db_version: u32, app_version: u32 },
+
+    #[error("Signum securitatis SHA-256 non congruit (exspectabatur {expected}, inventum est {actual}).")]
+    ChecksumMismatch { expected: String, actual: String },
+
     #[error("Actio irrita : {0}")]
     Validation(String),
 }

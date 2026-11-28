@@ -302,4 +302,11 @@ pub enum ActiveModal {
         text_id: String,
         title: String,
     },
+    /// Modale *Renovatio Programmatis* (vérification GitHub Releases, téléchargement SHA-256 et lancement assisté).
+    Update {
+        checking: bool,
+        downloading: bool,
+        status_note: Option<String>,
+        error: Option<String>,
+    },
 }
