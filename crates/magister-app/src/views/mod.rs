@@ -1,4 +1,6 @@
 pub mod header;
+pub mod home;
 pub mod modals;
-pub mod placeholder;
+pub mod planner;
+pub mod quiz;
 pub mod reader;

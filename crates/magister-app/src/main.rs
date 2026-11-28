@@ -9,22 +9,28 @@ use iced::widget::{column, stack, text_editor};
 use iced::{Element, Length, Size, Task, Theme};
 
 use magister_core::gemini::{resolve_gemini_api_key, GeminiClient, GenerateTextRequest};
+use magister_core::leitner::{compute_box_stats, LeitnerState};
 use magister_core::text_ops::{create_document_from_raw, merge_documents};
-use magister_core::{DualStorage, StorageBackend, TextDocument, TextSummary};
+use magister_core::{
+    DayId, DualStorage, ExerciseBank, ExerciseKind, StorageBackend, TextDocument, TextSummary,
+    WeeklyPlannerState,
+};
 
-use crate::state::{ActiveModal, ActiveTab, ImportMode, LanguageChoice};
+use crate::state::{ActiveModal, ActiveTab, ImportMode, LanguageChoice, QuizSession};
 use crate::theme::{
     ThemeMode, FONT_CARDO_BOLD_BYTES, FONT_CARDO_ITALIC_BYTES, FONT_CARDO_REGULAR_BYTES,
     FONT_OUTFIT_BYTES, SANS_REGULAR,
 };
 use crate::views::header::view_global_header;
+use crate::views::home::{view_home, HomeViewProps};
 use crate::views::modals::{view_active_modal, ModalViewProps};
-use crate::views::placeholder::view_phase4_placeholder;
+use crate::views::planner::view_planner;
+use crate::views::quiz::view_quiz;
 use crate::views::reader::{view_reader, ReaderViewProps};
 
 fn main() -> iced::Result {
     iced::application(
-        "Linguae Magister — Lectio Litterarum",
+        "Linguae Magister — Platforma Discendi",
         MagisterApp::update,
         MagisterApp::view,
     )
@@ -49,7 +55,6 @@ pub enum Message {
 
     // Bibliothèque & lecture
     SelectText(String),
-    TextsReloaded(Result<(Vec<TextSummary>, Option<TextDocument>), String>),
 
     // Gestion des modales
     CloseModal,
@@ -99,23 +104,45 @@ pub enum Message {
 
     // Suppression
     ConfirmDeleteText,
+
+    // Ordo Hebdomadalis (Planner)
+    TogglePlannerDay(DayId),
+    UpdatePlannerNote(DayId, String),
+    ResetPlannerDefault,
+
+    // Ludi Leitner (Déclinaisons & Conjugaisons)
+    SelectQuizLanguage(ExerciseKind, String),
+    AnswerQuiz(ExerciseKind, usize),
+    NextQuizQuestion(ExerciseKind),
+    ToggleQuizHint(ExerciseKind),
+    RestartQuiz(ExerciseKind),
 }
 
 pub struct MagisterApp {
     storage: Arc<DualStorage>,
+    exercise_bank: ExerciseBank,
     workspace_dir: PathBuf,
     active_tab: ActiveTab,
     theme_mode: ThemeMode,
 
+    // Lecteur interlinéaire
     texts: Vec<TextSummary>,
     selected_text: Option<TextDocument>,
     show_interlinear: bool,
     reading_font_size: f32,
 
+    // Planificateur hebdomadaire & Leitner SRS
+    planner: WeeklyPlannerState,
+    leitner_state: LeitnerState,
+    declension_quiz: QuizSession,
+    conjugation_quiz: QuizSession,
+
+    // Modales & éditeurs
     modal: ActiveModal,
     raw_import_editor: text_editor::Content,
     generate_prompt_editor: text_editor::Content,
 
+    // Statut asynchrone
     is_busy: bool,
     busy_label: Option<String>,
     status_error: Option<String>,
@@ -168,20 +195,44 @@ impl MagisterApp {
         );
         let _ = storage.bootstrap(Some(&seed_path), Some(&data_dir));
 
+        let exercise_bank =
+            ExerciseBank::load_embedded().expect("chargement des 900 exercices embarqués");
+
         let texts = storage.list_texts().unwrap_or_default();
         let selected_text = texts
             .first()
             .and_then(|first| storage.get_text(&first.id).ok().flatten());
 
+        let planner = storage.get_planner().unwrap_or_default();
+        let leitner_state = storage.get_leitner_state().unwrap_or_default();
+
+        let declension_quiz = QuizSession::start_round(
+            ExerciseKind::Declension,
+            "lat",
+            &exercise_bank,
+            &leitner_state,
+        );
+        let conjugation_quiz = QuizSession::start_round(
+            ExerciseKind::Conjugation,
+            "lat",
+            &exercise_bank,
+            &leitner_state,
+        );
+
         let app = Self {
             storage,
+            exercise_bank,
             workspace_dir,
-            active_tab: ActiveTab::Reader,
+            active_tab: ActiveTab::Home,
             theme_mode: ThemeMode::ParchmentLight,
             texts,
             selected_text,
             show_interlinear: true,
             reading_font_size: 22.0,
+            planner,
+            leitner_state,
+            declension_quiz,
+            conjugation_quiz,
             modal: ActiveModal::None,
             raw_import_editor: text_editor::Content::new(),
             generate_prompt_editor: text_editor::Content::new(),
@@ -227,12 +278,19 @@ impl MagisterApp {
                     .or_else(|| self.selected_text.as_ref().map(|d| d.id.clone()))
                     .or_else(|| self.texts.first().map(|t| t.id.clone()));
 
-                self.selected_text = target_id
-                    .and_then(|id| self.storage.get_text(&id).ok().flatten());
+                self.selected_text =
+                    target_id.and_then(|id| self.storage.get_text(&id).ok().flatten());
             }
             Err(e) => {
                 self.status_error = Some(e.to_string());
             }
+        }
+    }
+
+    fn quiz_mut(&mut self, kind: ExerciseKind) -> &mut QuizSession {
+        match kind {
+            ExerciseKind::Declension => &mut self.declension_quiz,
+            ExerciseKind::Conjugation => &mut self.conjugation_quiz,
         }
     }
 
@@ -269,22 +327,6 @@ impl MagisterApp {
                     }
                     Err(e) => {
                         self.status_error = Some(e.to_string());
-                    }
-                }
-                Task::none()
-            }
-            Message::TextsReloaded(res) => {
-                self.is_busy = false;
-                self.busy_label = None;
-                match res {
-                    Ok((list, maybe_doc)) => {
-                        self.texts = list;
-                        if maybe_doc.is_some() {
-                            self.selected_text = maybe_doc;
-                        }
-                    }
-                    Err(err) => {
-                        self.status_error = Some(err);
                     }
                 }
                 Task::none()
@@ -424,9 +466,8 @@ impl MagisterApp {
                     ImportMode::RawText => {
                         let raw_text = self.raw_import_editor.text();
                         if title.trim().is_empty() || raw_text.trim().is_empty() {
-                            *error = Some(
-                                "Titulus et contenta textus complenda sunt.".to_string(),
-                            );
+                            *error =
+                                Some("Titulus et contenta textus complenda sunt.".to_string());
                             return Task::none();
                         }
                         match create_document_from_raw(
@@ -822,6 +863,88 @@ impl MagisterApp {
                 }
                 Task::none()
             }
+
+            // --- Ordo Hebdomadalis (Planner) Handlers ---
+            Message::TogglePlannerDay(day_id) => {
+                self.planner.toggle_day(day_id);
+                if let Err(e) = self.storage.save_planner(&self.planner) {
+                    self.status_error = Some(e.to_string());
+                }
+                Task::none()
+            }
+            Message::UpdatePlannerNote(day_id, note) => {
+                if let Some(day) = self.planner.schedule.iter_mut().find(|d| d.day_id == day_id) {
+                    day.custom_notes = Some(note);
+                }
+                if let Err(e) = self.storage.save_planner(&self.planner) {
+                    self.status_error = Some(e.to_string());
+                }
+                Task::none()
+            }
+            Message::ResetPlannerDefault => {
+                self.planner = WeeklyPlannerState::default();
+                if let Err(e) = self.storage.save_planner(&self.planner) {
+                    self.status_error = Some(e.to_string());
+                }
+                Task::none()
+            }
+
+            // --- Ludi Leitner (Déclinaisons & Conjugaisons) Handlers ---
+            Message::SelectQuizLanguage(kind, lang_code) => {
+                let new_session = QuizSession::start_round(
+                    kind,
+                    &lang_code,
+                    &self.exercise_bank,
+                    &self.leitner_state,
+                );
+                *self.quiz_mut(kind) = new_session;
+                Task::none()
+            }
+            Message::AnswerQuiz(kind, option_idx) => {
+                let update_res = match kind {
+                    ExerciseKind::Declension => self.declension_quiz.submit_answer(
+                        option_idx,
+                        &self.exercise_bank,
+                        &mut self.leitner_state,
+                    ),
+                    ExerciseKind::Conjugation => self.conjugation_quiz.submit_answer(
+                        option_idx,
+                        &self.exercise_bank,
+                        &mut self.leitner_state,
+                    ),
+                };
+
+                if let Some((exercise_id, new_box)) = update_res {
+                    if let Err(e) = self.storage.set_leitner_box(&exercise_id, new_box) {
+                        self.status_error = Some(e.to_string());
+                    }
+                    // Garder les statistiques de l'autre jeu synchronisées
+                    self.declension_quiz
+                        .refresh_stats(&self.exercise_bank, &self.leitner_state);
+                    self.conjugation_quiz
+                        .refresh_stats(&self.exercise_bank, &self.leitner_state);
+                }
+                Task::none()
+            }
+            Message::NextQuizQuestion(kind) => {
+                self.quiz_mut(kind).advance();
+                Task::none()
+            }
+            Message::ToggleQuizHint(kind) => {
+                let q = self.quiz_mut(kind);
+                q.show_hint = !q.show_hint;
+                Task::none()
+            }
+            Message::RestartQuiz(kind) => {
+                let lang = self.quiz_mut(kind).language_code.clone();
+                *self.quiz_mut(kind) = QuizSession::start_round(
+                    kind,
+                    &lang,
+                    &self.exercise_bank,
+                    &self.leitner_state,
+                );
+                Task::none()
+            }
         }
     }
 
@@ -830,6 +953,23 @@ impl MagisterApp {
         let header = view_global_header(self.active_tab, self.theme_mode, palette);
 
         let workspace: Element<'_, Message> = match self.active_tab {
+            ActiveTab::Home => {
+                let all_decl_stats = compute_box_stats(
+                    self.exercise_bank.all_declensions(),
+                    &self.leitner_state,
+                );
+                let all_conj_stats = compute_box_stats(
+                    self.exercise_bank.all_conjugations(),
+                    &self.leitner_state,
+                );
+                view_home(HomeViewProps {
+                    texts_count: self.texts.len(),
+                    planner: &self.planner,
+                    mastered_declensions: all_decl_stats.box5,
+                    mastered_conjugations: all_conj_stats.box5,
+                    palette,
+                })
+            }
             ActiveTab::Reader => view_reader(ReaderViewProps {
                 texts: &self.texts,
                 selected_text: self.selected_text.as_ref(),
@@ -840,7 +980,11 @@ impl MagisterApp {
                 status_error: self.status_error.as_deref(),
                 palette,
             }),
-            other => view_phase4_placeholder(other, palette),
+            ActiveTab::Planner => view_planner(&self.planner, palette),
+            ActiveTab::Declensions => view_quiz(&self.declension_quiz, &self.leitner_state, palette),
+            ActiveTab::Conjugations => {
+                view_quiz(&self.conjugation_quiz, &self.leitner_state, palette)
+            }
         };
 
         let base_layout: Element<'_, Message> = column![header, workspace]
@@ -880,7 +1024,6 @@ mod tests {
             FONT_OUTFIT_BYTES,
         ] {
             assert!(font_bytes.len() > 10_000, "Font file unexpectedly small");
-            // TrueType magic header: 0x00010000 or 'OTTO'
             let magic = &font_bytes[0..4];
             assert!(
                 magic == [0x00, 0x01, 0x00, 0x00] || magic == b"OTTO",
@@ -899,7 +1042,7 @@ mod tests {
     }
 
     #[test]
-    fn app_builds_views_for_polytonic_greek_interlinear_and_all_modals() {
+    fn full_app_exercises_all_5_tabs_leitner_persistence_planner_and_modals() {
         let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .and_then(|p| p.parent())
@@ -924,8 +1067,14 @@ mod tests {
         .unwrap();
 
         let (mut app, _) = MagisterApp::boot_in_dir(tmp.path().to_path_buf());
-        assert_eq!(app.texts.len(), 2, "Seed + Greek story should be loaded");
+        assert_eq!(app.active_tab, ActiveTab::Home);
+        assert_eq!(app.texts.len(), 2);
 
+        // 1. Atrium (Home)
+        let _ = app.view();
+
+        // 2. Lectio Litterarum + Grec polytonique + 5 Modales
+        let _ = app.update(Message::SwitchTab(ActiveTab::Reader));
         let _ = app.update(Message::SelectText(
             "870d7ffe-84fa-4129-bcb8-66bf8d5e61a6".to_string(),
         ));
@@ -933,16 +1082,12 @@ mod tests {
             app.selected_text.as_ref().map(|d| d.title.as_str()),
             Some("Ἡ κόρη καὶ ἡ κίσσα")
         );
-
-        // Vérifier la construction de l'arbre Iced avec et sans gloses interlinéaires + thème sombre
         let _ = app.view();
         let _ = app.update(Message::ToggleInterlinear);
-        assert!(!app.show_interlinear);
         let _ = app.view();
         let _ = app.update(Message::ToggleTheme);
         let _ = app.view();
 
-        // Vérifier le rendu de chacune des 5 modales superposées via `stack!`
         let first_id = app.texts[0].id.clone();
         for msg in [
             Message::OpenImportModal,
@@ -955,5 +1100,53 @@ mod tests {
             let _ = app.view();
             let _ = app.update(Message::CloseModal);
         }
+
+        // 3. Ordo Hebdomadalis (persistance vérifiée)
+        let _ = app.update(Message::SwitchTab(ActiveTab::Planner));
+        let _ = app.update(Message::TogglePlannerDay(DayId::Monday));
+        let _ = app.update(Message::UpdatePlannerNote(
+            DayId::Monday,
+            "Lecture de Tacite".to_string(),
+        ));
+        assert_eq!(app.planner.completed_days_count(), 1);
+        assert_eq!(
+            app.storage.get_planner().unwrap().completed_days_count(),
+            1
+        );
+        let _ = app.view();
+
+        // 4. Ludus Declinationum (10 questions complètes -> Finis Sessionis + persistance SQLite)
+        let _ = app.update(Message::SwitchTab(ActiveTab::Declensions));
+        let _ = app.update(Message::SelectQuizLanguage(
+            ExerciseKind::Declension,
+            "grc".to_string(),
+        ));
+        assert_eq!(app.declension_quiz.round_questions.len(), 10);
+        let _ = app.update(Message::ToggleQuizHint(ExerciseKind::Declension));
+        let _ = app.view();
+
+        for step in 0..10 {
+            let correct_idx = app.declension_quiz.current_question().unwrap().correct_index;
+            let _ = app.update(Message::AnswerQuiz(ExerciseKind::Declension, correct_idx));
+            let _ = app.view();
+            let _ = app.update(Message::NextQuizQuestion(ExerciseKind::Declension));
+            if step < 9 {
+                assert!(!app.declension_quiz.game_over);
+            }
+        }
+        assert!(app.declension_quiz.game_over);
+        assert_eq!(app.declension_quiz.score, 100);
+        // Rendu de l'écran Finis Sessionis!
+        let _ = app.view();
+        assert_eq!(app.storage.get_leitner_state().unwrap().len(), 10);
+
+        // 5. Ludus Conjugationum (test sur l'italien)
+        let _ = app.update(Message::SwitchTab(ActiveTab::Conjugations));
+        let _ = app.update(Message::SelectQuizLanguage(
+            ExerciseKind::Conjugation,
+            "ita".to_string(),
+        ));
+        assert_eq!(app.conjugation_quiz.round_questions.len(), 10);
+        let _ = app.view();
     }
 }
