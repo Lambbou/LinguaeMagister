@@ -1,3 +1,4 @@
+pub mod calendar;
 pub mod header;
 pub mod home;
 pub mod modals;

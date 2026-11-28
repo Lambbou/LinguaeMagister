@@ -7,7 +7,8 @@ use tempfile::TempDir;
 
 use magister_core::gemini::{
     parse_api_key_from_env_contents, resolve_gemini_api_key, GeminiClient, GeminiTransport,
-    GenerateTextRequest, ReqwestTransport, TransportFuture, TransportRequest,
+    GenerateTextRequest, ImagePayload, OcrImportRequest, ReqwestTransport, TransportFuture,
+    TransportRequest,
 };
 use magister_core::text_ops::create_document_from_raw;
 use magister_core::MagisterError;
@@ -294,4 +295,88 @@ async fn gemini_http_error_surfaces_structured_status_and_message() {
         }
         other => panic!("Expected GeminiApi error, got {other:?}"),
     }
+}
+
+#[tokio::test]
+async fn import_text_from_images_sends_multimodal_inline_data_and_builds_single_glossed_text() {
+    let tmp = TempDir::new().unwrap();
+    let img1_path = tmp.path().join("folio_1r.png");
+    let img2_path = tmp.path().join("folio_1v.jpg");
+    fs::write(&img1_path, b"\x89PNG\r\n\x1a\nfake_png_page_1").unwrap();
+    fs::write(&img2_path, b"\xFF\xD8\xFF\xE0fake_jpeg_page_2").unwrap();
+
+    let p1 = ImagePayload::from_path(&img1_path).expect("load PNG payload");
+    let p2 = ImagePayload::from_path(&img2_path).expect("load JPEG payload");
+    assert_eq!(p1.mime_type, "image/png");
+    assert_eq!(p2.mime_type, "image/jpeg");
+
+    let mock = MockGeminiTransport::new("AIzaSyOcrKey", |call_idx, req| {
+        if call_idx == 0 {
+            // Étape 1 : requête multimodale contenant les 2 images en base64 + la consigne utilisateur
+            let parts = req.payload["contents"][0]["parts"]
+                .as_array()
+                .expect("parts array");
+            assert_eq!(parts.len(), 3, "2 inlineData parts + 1 text prompt part");
+            assert_eq!(parts[0]["inlineData"]["mimeType"], "image/png");
+            assert_eq!(parts[1]["inlineData"]["mimeType"], "image/jpeg");
+            let text_prompt = parts[2]["text"].as_str().unwrap_or_default();
+            assert!(text_prompt.contains("Latin"));
+            assert!(text_prompt.contains("Ignorer les notes marginales du XVIe siècle"));
+
+            let ocr_resp = json!({
+                "title": "Epistulae Morales (Liber I)",
+                "author": "L. Annaeus Seneca",
+                "paragraphs": [
+                    "Ita fac, mi Lucili: vindica te tibi.",
+                    "Tempus quod adhuc auferebatur collige et serva."
+                ]
+            });
+            (200, wrap_gemini_candidate(&ocr_resp))
+        } else {
+            // Étape 2 : génération des gloses interlinéaires en français sur le document unifié
+            let gloss_resp = json!([
+                { "w": "Ita", "t": "Ainsi" },
+                { "w": "fac,", "t": "fais," },
+                { "w": "mi", "t": "mon" },
+                { "w": "Lucili:", "t": "Lucilius :" },
+                { "w": "vindica", "t": "revendique" },
+                { "w": "te", "t": "toi" },
+                { "w": "tibi.", "t": "pour toi." },
+                { "w": "Tempus", "t": "Le temps" },
+                { "w": "quod", "t": "qui" },
+                { "w": "adhuc", "t": "jusqu'ici" },
+                { "w": "auferebatur", "t": "était enlevé" },
+                { "w": "collige", "t": "recueille" },
+                { "w": "et", "t": "et" },
+                { "w": "serva.", "t": "conserve." }
+            ]);
+            (200, wrap_gemini_candidate(&gloss_resp))
+        }
+    });
+
+    let client = GeminiClient::with_transport("AIzaSyOcrKey", mock.clone()).unwrap();
+    let doc = client
+        .import_text_from_images(&OcrImportRequest {
+            images: vec![p1, p2],
+            source_language: "lat".to_string(),
+            target_language: "fra".to_string(),
+            custom_instructions: Some(
+                "Ignorer les notes marginales du XVIe siècle et résoudre les s longs.".to_string(),
+            ),
+        })
+        .await
+        .expect("import single glossed document from 2 photos");
+
+    assert_eq!(mock.call_count(), 2);
+    assert_eq!(doc.title, "Epistulae Morales (Liber I)");
+    assert_eq!(doc.author, "L. Annaeus Seneca");
+    assert_eq!(doc.source_language, "lat");
+    assert_eq!(doc.target_language, "fra");
+    assert!(doc.has_interlinear);
+    assert_eq!(doc.content.len(), 2);
+    assert_eq!(doc.word_count, 14);
+    assert_eq!(doc.content[0].tokens[4].w, "vindica");
+    assert_eq!(doc.content[0].tokens[4].t.as_deref(), Some("revendique"));
+    assert_eq!(doc.content[1].tokens[6].w, "serva.");
+    assert_eq!(doc.content[1].tokens[6].t.as_deref(), Some("conserve."));
 }

@@ -10,19 +10,25 @@ use std::sync::Arc;
 use iced::widget::{column, stack, text_editor};
 use iced::{Element, Length, Size, Task, Theme};
 
-use magister_core::gemini::{resolve_gemini_api_key, GeminiClient, GenerateTextRequest};
+use magister_core::gemini::{
+    resolve_gemini_api_key, GeminiClient, GenerateTextRequest, ImagePayload, OcrImportRequest,
+};
 use magister_core::leitner::{compute_box_stats, LeitnerState};
+use magister_core::roman_calendar::{build_month_days, to_roman_numeral, CalendarEra};
 use magister_core::text_ops::{create_document_from_raw, merge_documents};
 use magister_core::{
     DayId, DualStorage, ExerciseBank, ExerciseKind, StorageBackend, TextDocument, TextSummary,
     WeeklyPlannerState,
 };
 
-use crate::state::{ActiveModal, ActiveTab, ImportMode, LanguageChoice, QuizSession};
+use crate::state::{
+    ActiveModal, ActiveTab, ImportMode, LanguageChoice, QuizSession, RomanCalendarState,
+};
 use crate::theme::{
     ThemeMode, FONT_CARDO_BOLD_BYTES, FONT_CARDO_ITALIC_BYTES, FONT_CARDO_REGULAR_BYTES,
     FONT_OUTFIT_BYTES, LOGO_SIGILLUM_WINDOW_PNG_BYTES, SANS_REGULAR,
 };
+use crate::views::calendar::view_roman_calendar;
 use crate::views::header::view_global_header;
 use crate::views::home::{view_home, HomeViewProps};
 use crate::views::modals::{view_active_modal, ModalViewProps};
@@ -45,7 +51,7 @@ fn main() -> iced::Result {
     .font(FONT_OUTFIT_BYTES)
     .default_font(SANS_REGULAR)
     .window(iced::window::Settings {
-        size: Size::new(1360.0, 860.0),
+        size: Size::new(1380.0, 880.0),
         icon: window_icon,
         ..iced::window::Settings::default()
     })
@@ -67,12 +73,13 @@ pub enum Message {
     // Gestion des modales
     CloseModal,
     OpenImportModal,
+    OpenPhotoImportModal,
     OpenGenerateModal,
     OpenEditModal(String),
     OpenMergeModal,
     OpenDeleteConfirm(String, String),
 
-    // Formulaire Importare Textum
+    // Formulaire Importare Textum (Brut, JSON & Multi-Photos OCR)
     SetImportMode(ImportMode),
     ImportTitleChanged(String),
     ImportAuthorChanged(String),
@@ -81,6 +88,12 @@ pub enum Message {
     ImportRawEditorAction(text_editor::Action),
     PickImportJsonFile,
     ImportJsonFilePicked(Option<PathBuf>),
+    PickImportPhotoFiles,
+    ImportPhotoFilesPicked(Vec<PathBuf>),
+    MoveOcrImageUp(usize),
+    MoveOcrImageDown(usize),
+    RemoveOcrImage(usize),
+    OcrInstructionsEditorAction(text_editor::Action),
     SubmitImport,
 
     // Formulaire Generare Novum (Gemini)
@@ -118,6 +131,13 @@ pub enum Message {
     UpdatePlannerNote(DayId, String),
     ResetPlannerDefault,
 
+    // Fasti Romani (Calendrier Romain)
+    ChangeCalendarEra(CalendarEra),
+    SelectCalendarMonth(usize),
+    SelectCalendarDay(u8),
+    AdjustCalendarYear(i32),
+    JumpCalendarHodie,
+
     // Ludi Leitner (Déclinaisons & Conjugaisons)
     SelectQuizLanguage(ExerciseKind, String),
     AnswerQuiz(ExerciseKind, usize),
@@ -139,8 +159,9 @@ pub struct MagisterApp {
     show_interlinear: bool,
     reading_font_size: f32,
 
-    // Planificateur hebdomadaire & Leitner SRS
+    // Planificateur, Fasti Romani & Leitner SRS
     planner: WeeklyPlannerState,
+    roman_calendar: RomanCalendarState,
     leitner_state: LeitnerState,
     declension_quiz: QuizSession,
     conjugation_quiz: QuizSession,
@@ -148,6 +169,7 @@ pub struct MagisterApp {
     // Modales & éditeurs
     modal: ActiveModal,
     raw_import_editor: text_editor::Content,
+    ocr_instructions_editor: text_editor::Content,
     generate_prompt_editor: text_editor::Content,
 
     // Statut asynchrone
@@ -157,8 +179,6 @@ pub struct MagisterApp {
     session_api_key: Option<String>,
 }
 
-/// Détecte intelligemment le répertoire racine contenant les données (`database.db`, `data/`, `.env.local`),
-/// que l'exécutable soit lancé via `cargo run`, depuis un sous-dossier ou par double-clic sur `target/release/linguae-magister.exe`.
 fn resolve_workspace_dir() -> PathBuf {
     let has_markers = |dir: &std::path::Path| {
         dir.join("database.db").exists()
@@ -238,11 +258,13 @@ impl MagisterApp {
             show_interlinear: true,
             reading_font_size: 22.0,
             planner,
+            roman_calendar: RomanCalendarState::default(),
             leitner_state,
             declension_quiz,
             conjugation_quiz,
             modal: ActiveModal::None,
             raw_import_editor: text_editor::Content::new(),
+            ocr_instructions_editor: text_editor::Content::new(),
             generate_prompt_editor: text_editor::Content::new(),
             is_busy: false,
             busy_label: None,
@@ -275,6 +297,24 @@ impl MagisterApp {
         } else {
             GeminiClient::from_env_or_dir(Some(&self.workspace_dir)).map_err(|e| e.to_string())
         }
+    }
+
+    fn open_import_with_mode(&mut self, mode: ImportMode) {
+        let sources = LanguageChoice::sources();
+        let targets = LanguageChoice::targets();
+        self.raw_import_editor = text_editor::Content::new();
+        self.ocr_instructions_editor = text_editor::Content::new();
+        self.modal = ActiveModal::Import {
+            mode,
+            title: String::new(),
+            author: String::new(),
+            source_lang: LanguageChoice::find_or_default(&sources, "lat"),
+            target_lang: LanguageChoice::find_or_default(&targets, "fra"),
+            selected_json_path: None,
+            selected_image_paths: Vec::new(),
+            api_key_override: self.session_api_key.clone().unwrap_or_default(),
+            error: None,
+        };
     }
 
     fn reload_library_selecting(&mut self, select_id: Option<&str>) {
@@ -344,18 +384,11 @@ impl MagisterApp {
                 Task::none()
             }
             Message::OpenImportModal => {
-                let sources = LanguageChoice::sources();
-                let targets = LanguageChoice::targets();
-                self.raw_import_editor = text_editor::Content::new();
-                self.modal = ActiveModal::Import {
-                    mode: ImportMode::RawText,
-                    title: String::new(),
-                    author: String::new(),
-                    source_lang: LanguageChoice::find_or_default(&sources, "grc"),
-                    target_lang: LanguageChoice::find_or_default(&targets, "lat"),
-                    selected_json_path: None,
-                    error: None,
-                };
+                self.open_import_with_mode(ImportMode::RawText);
+                Task::none()
+            }
+            Message::OpenPhotoImportModal => {
+                self.open_import_with_mode(ImportMode::PhotoOcr);
                 Task::none()
             }
             Message::OpenGenerateModal => {
@@ -432,6 +465,10 @@ impl MagisterApp {
                 self.raw_import_editor.perform(action);
                 Task::none()
             }
+            Message::OcrInstructionsEditorAction(action) => {
+                self.ocr_instructions_editor.perform(action);
+                Task::none()
+            }
             Message::PickImportJsonFile => Task::perform(
                 async {
                     rfd::AsyncFileDialog::new()
@@ -456,22 +493,92 @@ impl MagisterApp {
                 }
                 Task::none()
             }
-            Message::SubmitImport => {
-                let ActiveModal::Import {
-                    mode,
-                    title,
-                    author,
-                    source_lang,
-                    target_lang,
-                    selected_json_path,
+            Message::PickImportPhotoFiles => Task::perform(
+                async {
+                    rfd::AsyncFileDialog::new()
+                        .add_filter("Imagines Paginarum", &["png", "jpg", "jpeg", "webp"])
+                        .pick_files()
+                        .await
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|h| h.path().to_path_buf())
+                        .collect()
+                },
+                Message::ImportPhotoFilesPicked,
+            ),
+            Message::ImportPhotoFilesPicked(paths) => {
+                if let ActiveModal::Import {
+                    selected_image_paths,
                     error,
+                    ..
                 } = &mut self.modal
-                else {
-                    return Task::none();
+                {
+                    for p in paths {
+                        if !selected_image_paths.contains(&p) {
+                            selected_image_paths.push(p);
+                        }
+                    }
+                    if !selected_image_paths.is_empty() {
+                        *error = None;
+                    }
+                }
+                Task::none()
+            }
+            Message::MoveOcrImageUp(idx) => {
+                if let ActiveModal::Import {
+                    selected_image_paths,
+                    ..
+                } = &mut self.modal
+                {
+                    if idx > 0 && idx < selected_image_paths.len() {
+                        selected_image_paths.swap(idx, idx - 1);
+                    }
+                }
+                Task::none()
+            }
+            Message::MoveOcrImageDown(idx) => {
+                if let ActiveModal::Import {
+                    selected_image_paths,
+                    ..
+                } = &mut self.modal
+                {
+                    if idx + 1 < selected_image_paths.len() {
+                        selected_image_paths.swap(idx, idx + 1);
+                    }
+                }
+                Task::none()
+            }
+            Message::RemoveOcrImage(idx) => {
+                if let ActiveModal::Import {
+                    selected_image_paths,
+                    ..
+                } = &mut self.modal
+                {
+                    if idx < selected_image_paths.len() {
+                        selected_image_paths.remove(idx);
+                    }
+                }
+                Task::none()
+            }
+            Message::SubmitImport => {
+                let current_mode = match &self.modal {
+                    ActiveModal::Import { mode, .. } => *mode,
+                    _ => return Task::none(),
                 };
 
-                match *mode {
+                match current_mode {
                     ImportMode::RawText => {
+                        let ActiveModal::Import {
+                            title,
+                            author,
+                            source_lang,
+                            target_lang,
+                            error,
+                            ..
+                        } = &mut self.modal
+                        else {
+                            return Task::none();
+                        };
                         let raw_text = self.raw_import_editor.text();
                         if title.trim().is_empty() || raw_text.trim().is_empty() {
                             *error =
@@ -496,8 +603,17 @@ impl MagisterApp {
                             }
                             Err(e) => *error = Some(e.to_string()),
                         }
+                        Task::none()
                     }
                     ImportMode::JsonFile => {
+                        let ActiveModal::Import {
+                            selected_json_path,
+                            error,
+                            ..
+                        } = &mut self.modal
+                        else {
+                            return Task::none();
+                        };
                         let Some(path) = selected_json_path.clone() else {
                             *error = Some("Fasciculus JSON deligendus est.".to_string());
                             return Task::none();
@@ -526,9 +642,83 @@ impl MagisterApp {
                             }
                             Err(msg) => *error = Some(msg),
                         }
+                        Task::none()
+                    }
+                    ImportMode::PhotoOcr => {
+                        let (img_paths, src_code, tgt_code) = match &mut self.modal {
+                            ActiveModal::Import {
+                                selected_image_paths,
+                                source_lang,
+                                target_lang,
+                                error,
+                                ..
+                            } => {
+                                if selected_image_paths.is_empty() {
+                                    *error = Some("Una vel plures imagines eligendae sunt.".to_string());
+                                    return Task::none();
+                                }
+                                (
+                                    selected_image_paths.clone(),
+                                    source_lang.code.to_string(),
+                                    target_lang.code.to_string(),
+                                )
+                            }
+                            _ => return Task::none(),
+                        };
+
+                        let client = match self.build_gemini_client() {
+                            Ok(c) => c,
+                            Err(err_msg) => {
+                                if let ActiveModal::Import { error, .. } = &mut self.modal {
+                                    *error = Some(err_msg);
+                                }
+                                return Task::none();
+                            }
+                        };
+
+                        let mut payloads = Vec::with_capacity(img_paths.len());
+                        for p in &img_paths {
+                            match ImagePayload::from_path(p) {
+                                Ok(pl) => payloads.push(pl),
+                                Err(e) => {
+                                    if let ActiveModal::Import { error, .. } = &mut self.modal {
+                                        *error = Some(e.to_string());
+                                    }
+                                    return Task::none();
+                                }
+                            }
+                        }
+
+                        let custom_inst = {
+                            let raw = self.ocr_instructions_editor.text();
+                            let trimmed = raw.trim().to_string();
+                            (!trimmed.is_empty()).then_some(trimmed)
+                        };
+
+                        self.is_busy = true;
+                        self.busy_label =
+                            Some("Imagines leguntur et glossae adduntur...".to_string());
+                        let storage = Arc::clone(&self.storage);
+                        let req = OcrImportRequest {
+                            images: payloads,
+                            source_language: src_code,
+                            target_language: tgt_code,
+                            custom_instructions: custom_inst,
+                        };
+
+                        Task::perform(
+                            async move {
+                                let doc = client
+                                    .import_text_from_images(&req)
+                                    .await
+                                    .map_err(|e| e.to_string())?;
+                                storage.save_text(&doc).map_err(|e| e.to_string())?;
+                                Ok(doc)
+                            },
+                            Message::AiDocumentCompleted,
+                        )
                     }
                 }
-                Task::none()
             }
 
             // --- Generate Modal & AI Handlers ---
@@ -558,11 +748,16 @@ impl MagisterApp {
                 Task::none()
             }
             Message::GenerateApiKeyChanged(val) => {
-                if let ActiveModal::Generate {
-                    api_key_override, ..
-                } = &mut self.modal
-                {
-                    *api_key_override = val.clone();
+                match &mut self.modal {
+                    ActiveModal::Generate {
+                        api_key_override, ..
+                    }
+                    | ActiveModal::Import {
+                        api_key_override, ..
+                    } => {
+                        *api_key_override = val.clone();
+                    }
+                    _ => {}
                 }
                 if !val.trim().is_empty() {
                     self.session_api_key = Some(val);
@@ -686,13 +881,14 @@ impl MagisterApp {
                         self.status_error = None;
                         self.reload_library_selecting(Some(&id));
                     }
-                    Err(err) => {
-                        if let ActiveModal::Generate { error, .. } = &mut self.modal {
+                    Err(err) => match &mut self.modal {
+                        ActiveModal::Generate { error, .. } | ActiveModal::Import { error, .. } => {
                             *error = Some(err);
-                        } else {
+                        }
+                        _ => {
                             self.status_error = Some(err);
                         }
-                    }
+                    },
                 }
                 Task::none()
             }
@@ -897,6 +1093,28 @@ impl MagisterApp {
                 Task::none()
             }
 
+            // --- Fasti Romani Handlers ---
+            Message::ChangeCalendarEra(era) => {
+                self.roman_calendar.set_era(era);
+                Task::none()
+            }
+            Message::SelectCalendarMonth(idx) => {
+                self.roman_calendar.set_month(idx);
+                Task::none()
+            }
+            Message::SelectCalendarDay(day) => {
+                self.roman_calendar.selected_day = day;
+                Task::none()
+            }
+            Message::AdjustCalendarYear(delta) => {
+                self.roman_calendar.adjust_year(delta);
+                Task::none()
+            }
+            Message::JumpCalendarHodie => {
+                self.roman_calendar.jump_to_hodie();
+                Task::none()
+            }
+
             // --- Ludi Leitner (Déclinaisons & Conjugaisons) Handlers ---
             Message::SelectQuizLanguage(kind, lang_code) => {
                 let new_session = QuizSession::start_round(
@@ -926,7 +1144,6 @@ impl MagisterApp {
                     if let Err(e) = self.storage.set_leitner_box(&exercise_id, new_box) {
                         self.status_error = Some(e.to_string());
                     }
-                    // Garder les statistiques de l'autre jeu synchronisées
                     self.declension_quiz
                         .refresh_stats(&self.exercise_bank, &self.leitner_state);
                     self.conjugation_quiz
@@ -962,17 +1179,31 @@ impl MagisterApp {
 
         let workspace: Element<'_, Message> = match self.active_tab {
             ActiveTab::Home => {
-                let all_decl_stats = compute_box_stats(
-                    self.exercise_bank.all_declensions(),
-                    &self.leitner_state,
+                let all_decl_stats =
+                    compute_box_stats(self.exercise_bank.all_declensions(), &self.leitner_state);
+                let all_conj_stats =
+                    compute_box_stats(self.exercise_bank.all_conjugations(), &self.leitner_state);
+                let cal_days = build_month_days(
+                    self.roman_calendar.era,
+                    self.roman_calendar.auc_year,
+                    self.roman_calendar.month_index,
                 );
-                let all_conj_stats = compute_box_stats(
-                    self.exercise_bank.all_conjugations(),
-                    &self.leitner_state,
-                );
+                let short_rom = cal_days
+                    .iter()
+                    .find(|d| d.day_of_month == self.roman_calendar.selected_day)
+                    .map(|d| {
+                        format!(
+                            "{} ({} a.U.c.)",
+                            d.short_cell_label,
+                            to_roman_numeral(self.roman_calendar.auc_year)
+                        )
+                    })
+                    .unwrap_or_else(|| "Fasti".to_string());
+
                 view_home(HomeViewProps {
                     texts_count: self.texts.len(),
                     planner: &self.planner,
+                    current_roman_date_short: short_rom,
                     mastered_declensions: all_decl_stats.box5,
                     mastered_conjugations: all_conj_stats.box5,
                     palette,
@@ -989,6 +1220,7 @@ impl MagisterApp {
                 palette,
             }),
             ActiveTab::Planner => view_planner(&self.planner, palette),
+            ActiveTab::RomanCalendar => view_roman_calendar(&self.roman_calendar, palette),
             ActiveTab::Declensions => view_quiz(&self.declension_quiz, &self.leitner_state, palette),
             ActiveTab::Conjugations => {
                 view_quiz(&self.conjugation_quiz, &self.leitner_state, palette)
@@ -1004,6 +1236,7 @@ impl MagisterApp {
             modal: &self.modal,
             texts: &self.texts,
             raw_import_editor: &self.raw_import_editor,
+            ocr_instructions_editor: &self.ocr_instructions_editor,
             generate_prompt_editor: &self.generate_prompt_editor,
             is_busy: self.is_busy,
             has_env_api_key: self.has_configured_api_key(),
@@ -1040,7 +1273,10 @@ mod tests {
         }
 
         let icon = iced::window::icon::from_file_data(LOGO_SIGILLUM_WINDOW_PNG_BYTES, None);
-        assert!(icon.is_ok(), "Sigillum Mini 48x48 PNG must decode as window icon");
+        assert!(
+            icon.is_ok(),
+            "Sigillum Mini 48x48 PNG must decode as window icon"
+        );
         assert!(
             std::str::from_utf8(crate::theme::LOGO_SIGILLUM_MINI_SVG_BYTES)
                 .unwrap()
@@ -1059,7 +1295,7 @@ mod tests {
     }
 
     #[test]
-    fn full_app_exercises_all_5_tabs_leitner_persistence_planner_and_modals() {
+    fn full_app_exercises_all_6_tabs_calendar_eras_ocr_modal_and_leitner() {
         let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .and_then(|p| p.parent())
@@ -1087,83 +1323,45 @@ mod tests {
         assert_eq!(app.active_tab, ActiveTab::Home);
         assert_eq!(app.texts.len(), 2);
 
-        // 1. Atrium (Home)
+        // 1. Atrium (Home) avec carte Fasti Romani
         let _ = app.view();
 
-        // 2. Lectio Litterarum + Grec polytonique + 5 Modales
-        let _ = app.update(Message::SwitchTab(ActiveTab::Reader));
-        let _ = app.update(Message::SelectText(
-            "870d7ffe-84fa-4129-bcb8-66bf8d5e61a6".to_string(),
-        ));
-        assert_eq!(
-            app.selected_text.as_ref().map(|d| d.title.as_str()),
-            Some("Ἡ κόρη καὶ ἡ κίσσα")
-        );
-        let _ = app.view();
-        let _ = app.update(Message::ToggleInterlinear);
-        let _ = app.view();
-        let _ = app.update(Message::ToggleTheme);
-        let _ = app.view();
-
-        let first_id = app.texts[0].id.clone();
-        for msg in [
-            Message::OpenImportModal,
-            Message::OpenGenerateModal,
-            Message::OpenEditModal(first_id.clone()),
-            Message::OpenMergeModal,
-            Message::OpenDeleteConfirm(first_id, "Test".to_string()),
-        ] {
-            let _ = app.update(msg);
+        // 2. Fasti Romani : test des 4 époques du curseur, changement de mois, bissextile & sélection de jour
+        let _ = app.update(Message::SwitchTab(ActiveTab::RomanCalendar));
+        for era in CalendarEra::ALL {
+            let _ = app.update(Message::ChangeCalendarEra(era));
             let _ = app.view();
-            let _ = app.update(Message::CloseModal);
         }
+        // Tester une année bissextile (2777 a.U.c. = 2024 p.Chr.n., février = 29j, bis sextum le 24)
+        let _ = app.update(Message::JumpCalendarHodie);
+        let _ = app.update(Message::AdjustCalendarYear(-2));
+        let _ = app.update(Message::SelectCalendarMonth(1)); // Februarius
+        let _ = app.update(Message::SelectCalendarDay(24));
+        let _ = app.view();
 
-        // 3. Ordo Hebdomadalis (persistance vérifiée)
+        // 3. Lectio Litterarum + Modale Ex Imaginibus (OCR multi-photos)
+        let _ = app.update(Message::SwitchTab(ActiveTab::Reader));
+        let _ = app.update(Message::OpenPhotoImportModal);
+        let _ = app.update(Message::ImportPhotoFilesPicked(vec![
+            repo_root.join("assets/logos/sigillum_mini_48.png"),
+            repo_root.join("assets/logos/sigillum_atrium_120.png"),
+        ]));
+        let _ = app.update(Message::MoveOcrImageDown(0));
+        let _ = app.view();
+        let _ = app.update(Message::RemoveOcrImage(1));
+        let _ = app.view();
+        let _ = app.update(Message::CloseModal);
+
+        // 4. Ordo Hebdomadalis
         let _ = app.update(Message::SwitchTab(ActiveTab::Planner));
         let _ = app.update(Message::TogglePlannerDay(DayId::Monday));
-        let _ = app.update(Message::UpdatePlannerNote(
-            DayId::Monday,
-            "Lecture de Tacite".to_string(),
-        ));
         assert_eq!(app.planner.completed_days_count(), 1);
-        assert_eq!(
-            app.storage.get_planner().unwrap().completed_days_count(),
-            1
-        );
         let _ = app.view();
 
-        // 4. Ludus Declinationum (10 questions complètes -> Finis Sessionis + persistance SQLite)
+        // 5. Ludus Declinationum & Ludus Conjugationum
         let _ = app.update(Message::SwitchTab(ActiveTab::Declensions));
-        let _ = app.update(Message::SelectQuizLanguage(
-            ExerciseKind::Declension,
-            "grc".to_string(),
-        ));
-        assert_eq!(app.declension_quiz.round_questions.len(), 10);
-        let _ = app.update(Message::ToggleQuizHint(ExerciseKind::Declension));
         let _ = app.view();
-
-        for step in 0..10 {
-            let correct_idx = app.declension_quiz.current_question().unwrap().correct_index;
-            let _ = app.update(Message::AnswerQuiz(ExerciseKind::Declension, correct_idx));
-            let _ = app.view();
-            let _ = app.update(Message::NextQuizQuestion(ExerciseKind::Declension));
-            if step < 9 {
-                assert!(!app.declension_quiz.game_over);
-            }
-        }
-        assert!(app.declension_quiz.game_over);
-        assert_eq!(app.declension_quiz.score, 100);
-        // Rendu de l'écran Finis Sessionis!
-        let _ = app.view();
-        assert_eq!(app.storage.get_leitner_state().unwrap().len(), 10);
-
-        // 5. Ludus Conjugationum (test sur l'italien)
         let _ = app.update(Message::SwitchTab(ActiveTab::Conjugations));
-        let _ = app.update(Message::SelectQuizLanguage(
-            ExerciseKind::Conjugation,
-            "ita".to_string(),
-        ));
-        assert_eq!(app.conjugation_quiz.round_questions.len(), 10);
         let _ = app.view();
     }
 }

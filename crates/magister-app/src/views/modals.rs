@@ -19,6 +19,7 @@ pub struct ModalViewProps<'a> {
     pub modal: &'a ActiveModal,
     pub texts: &'a [TextSummary],
     pub raw_import_editor: &'a text_editor::Content,
+    pub ocr_instructions_editor: &'a text_editor::Content,
     pub generate_prompt_editor: &'a text_editor::Content,
     pub is_busy: bool,
     pub has_env_api_key: bool,
@@ -37,6 +38,8 @@ pub fn view_active_modal<'a>(props: ModalViewProps<'a>) -> Option<Element<'a, Me
             source_lang,
             target_lang,
             selected_json_path,
+            selected_image_paths,
+            api_key_override,
             error,
         } => view_import_modal(
             *mode,
@@ -45,8 +48,12 @@ pub fn view_active_modal<'a>(props: ModalViewProps<'a>) -> Option<Element<'a, Me
             *source_lang,
             *target_lang,
             selected_json_path.as_deref(),
+            selected_image_paths,
+            api_key_override,
             error.as_deref(),
             props.raw_import_editor,
+            props.ocr_instructions_editor,
+            props.has_env_api_key,
             props.is_busy,
             p,
         ),
@@ -112,12 +119,20 @@ fn view_import_modal<'a>(
     source_lang: LanguageChoice,
     target_lang: LanguageChoice,
     selected_json_path: Option<&'a Path>,
+    selected_image_paths: &'a [ std::path::PathBuf ],
+    api_key_override: &'a str,
     error: Option<&'a str>,
     raw_editor: &'a text_editor::Content,
+    ocr_instructions_editor: &'a text_editor::Content,
+    has_env_api_key: bool,
     is_busy: bool,
     p: Palette,
 ) -> Element<'a, Message> {
-    let header = modal_header("Importare Textum", is_busy, p);
+    let modal_title = match mode {
+        ImportMode::PhotoOcr => "Importare Textum ex Imaginibus",
+        _ => "Importare Textum",
+    };
+    let header = modal_header(modal_title, is_busy, p);
 
     let mode_tabs = row![
         button(
@@ -127,8 +142,8 @@ fn view_import_modal<'a>(
                 .shaping(text::Shaping::Advanced)
         )
         .width(Length::Fill)
-        .padding([8, 12])
-        .on_press(Message::SetImportMode(ImportMode::RawText))
+        .padding([8, 10])
+        .on_press_maybe((!is_busy).then_some(Message::SetImportMode(ImportMode::RawText)))
         .style(if mode == ImportMode::RawText {
             Box::new(btn_primary(p)) as Box<dyn Fn(&_, _) -> _>
         } else {
@@ -141,9 +156,23 @@ fn view_import_modal<'a>(
                 .shaping(text::Shaping::Advanced)
         )
         .width(Length::Fill)
-        .padding([8, 12])
-        .on_press(Message::SetImportMode(ImportMode::JsonFile))
+        .padding([8, 10])
+        .on_press_maybe((!is_busy).then_some(Message::SetImportMode(ImportMode::JsonFile)))
         .style(if mode == ImportMode::JsonFile {
+            Box::new(btn_primary(p)) as Box<dyn Fn(&_, _) -> _>
+        } else {
+            Box::new(btn_secondary(p))
+        }),
+        button(
+            text("📷 Ex Imaginibus")
+                .font(SANS_SEMIBOLD)
+                .size(13)
+                .shaping(text::Shaping::Advanced)
+        )
+        .width(Length::Fill)
+        .padding([8, 10])
+        .on_press_maybe((!is_busy).then_some(Message::SetImportMode(ImportMode::PhotoOcr)))
+        .style(if mode == ImportMode::PhotoOcr {
             Box::new(btn_primary(p)) as Box<dyn Fn(&_, _) -> _>
         } else {
             Box::new(btn_secondary(p))
@@ -151,7 +180,7 @@ fn view_import_modal<'a>(
     ]
     .spacing(8);
 
-    let mut body = column![field_label("MODUS IMPORTANDI", p), mode_tabs].spacing(12);
+    let mut body = column![field_label("MODUS IMPORTANDI", p), mode_tabs].spacing(11);
 
     match mode {
         ImportMode::RawText => {
@@ -199,7 +228,7 @@ fn view_import_modal<'a>(
                     text_editor(raw_editor)
                         .placeholder("Scribe vel crusta textum hic...")
                         .on_action(Message::ImportRawEditorAction)
-                        .height(Length::Fixed(160.0)),
+                        .height(Length::Fixed(150.0)),
                 );
         }
         ImportMode::JsonFile => {
@@ -236,6 +265,138 @@ fn view_import_modal<'a>(
                     .style(card_style(p, 8.0)),
                 );
         }
+        ImportMode::PhotoOcr => {
+            let sources = LanguageChoice::sources();
+            let targets = LanguageChoice::targets();
+
+            let mut img_list_col = column![].spacing(5).width(Length::Fill);
+            if selected_image_paths.is_empty() {
+                img_list_col = img_list_col.push(
+                    text("Nulla imago adhuc addita est (potes unam vel plures paginas antiquas eligere).")
+                        .font(SANS_REGULAR)
+                        .size(12)
+                        .color(p.text_muted)
+                        .shaping(text::Shaping::Advanced),
+                );
+            } else {
+                for (idx, img_path) in selected_image_paths.iter().enumerate() {
+                    let fname = img_path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("imago");
+                    img_list_col = img_list_col.push(
+                        row![
+                            text(format!("{}. {fname}", idx + 1))
+                                .font(SANS_SEMIBOLD)
+                                .size(12)
+                                .shaping(text::Shaping::Advanced),
+                            horizontal_space(),
+                            button(
+                                text("↑")
+                                    .size(11)
+                                    .shaping(text::Shaping::Advanced)
+                            )
+                            .on_press_maybe(
+                                (!is_busy && idx > 0).then_some(Message::MoveOcrImageUp(idx))
+                            )
+                            .style(btn_secondary(p))
+                            .padding([2, 6]),
+                            button(
+                                text("↓")
+                                    .size(11)
+                                    .shaping(text::Shaping::Advanced)
+                            )
+                            .on_press_maybe(
+                                (!is_busy && idx + 1 < selected_image_paths.len())
+                                    .then_some(Message::MoveOcrImageDown(idx))
+                            )
+                            .style(btn_secondary(p))
+                            .padding([2, 6]),
+                            button(
+                                text("×")
+                                    .font(SANS_SEMIBOLD)
+                                    .size(14)
+                                    .shaping(text::Shaping::Advanced)
+                            )
+                            .on_press_maybe((!is_busy).then_some(Message::RemoveOcrImage(idx)))
+                            .style(btn_danger(p))
+                            .padding([1, 7]),
+                        ]
+                        .spacing(4)
+                        .align_y(Alignment::Center),
+                    );
+                }
+            }
+
+            let images_header = row![
+                field_label("IMAGINES PAGINARUM (IN UNUM TEXTUM CONIUNGENTUR)", p),
+                horizontal_space(),
+                button(
+                    text("+ Addere Imagines...")
+                        .font(SANS_SEMIBOLD)
+                        .size(12)
+                        .shaping(text::Shaping::Advanced)
+                )
+                .on_press_maybe((!is_busy).then_some(Message::PickImportPhotoFiles))
+                .style(btn_secondary(p))
+                .padding([5, 11]),
+            ]
+            .align_y(Alignment::Center);
+
+            body = body
+                .push(images_header)
+                .push(
+                    container(scrollable(img_list_col).height(Length::Fixed(105.0)))
+                        .width(Length::Fill)
+                        .padding(10)
+                        .style(card_style(p, 8.0)),
+                )
+                .push(
+                    row![
+                        column![
+                            field_label("LINGUA TEXTUS EXTRAHENDI", p),
+                            pick_list(sources, Some(source_lang), Message::ImportSourceLangChanged)
+                                .width(Length::Fill)
+                                .padding(8),
+                        ]
+                        .spacing(4)
+                        .width(Length::Fill),
+                        column![
+                            field_label("LINGUA GLOSSARUM INTERLINEARIUM", p),
+                            pick_list(targets, Some(target_lang), Message::ImportTargetLangChanged)
+                                .width(Length::Fill)
+                                .padding(8),
+                        ]
+                        .spacing(4)
+                        .width(Length::Fill),
+                    ]
+                    .spacing(12),
+                )
+                .push(field_label("PRAECEPTA PECULIARIA (AD ARBITRIUM)", p))
+                .push(
+                    text_editor(ocr_instructions_editor)
+                        .placeholder(
+                            "Ex. Omitte apparatum criticum et numeros in margine; solve ligaturas antiquas...",
+                        )
+                        .on_action(Message::OcrInstructionsEditorAction)
+                        .height(Length::Fixed(90.0)),
+                );
+
+            if !has_env_api_key {
+                body = body
+                    .push(field_label(
+                        "CLAVIS API GEMINI (.env.local non detecta)",
+                        p,
+                    ))
+                    .push(
+                        text_input("AIzaSy...", api_key_override)
+                            .secure(true)
+                            .on_input(Message::GenerateApiKeyChanged)
+                            .padding(8)
+                            .style(input_style(p)),
+                    );
+            }
+        }
     }
 
     if let Some(err) = error {
@@ -248,7 +409,18 @@ fn view_import_modal<'a>(
         );
     }
 
-    let footer = modal_footer("Servare", Message::SubmitImport, !is_busy, p);
+    let submit_label = match (mode, is_busy) {
+        (ImportMode::PhotoOcr, true) => "Extrahitur & Glossatur...",
+        (ImportMode::PhotoOcr, false) => "Extrahere & Glossare",
+        (_, _) => "Servare",
+    };
+    let can_submit = !is_busy
+        && match mode {
+            ImportMode::PhotoOcr => !selected_image_paths.is_empty(),
+            ImportMode::JsonFile => selected_json_path.is_some(),
+            ImportMode::RawText => true,
+        };
+    let footer = modal_footer(submit_label, Message::SubmitImport, can_submit, p);
 
     container(column![
         header,
@@ -257,7 +429,7 @@ fn view_import_modal<'a>(
         horizontal_rule(1),
         footer
     ])
-    .width(Length::Fixed(560.0))
+    .width(Length::Fixed(610.0))
     .style(card_style(p, 12.0))
     .into()
 }

@@ -6,6 +6,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+use base64::Engine as _;
 use reqwest::header::HeaderValue;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -14,7 +15,7 @@ use uuid::Uuid;
 use crate::error::{MagisterError, Result};
 use crate::languages::get_language;
 use crate::models::{Paragraph, TextDocument, Token};
-use crate::text_ops::{is_pure_punctuation, reconstruct_raw_text};
+use crate::text_ops::{create_document_from_raw, is_pure_punctuation, reconstruct_raw_text};
 
 pub const DEFAULT_GEMINI_BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta";
 pub const DEFAULT_GEMINI_MODEL: &str = "gemini-2.5-flash";
@@ -28,6 +29,78 @@ pub struct GenerateTextRequest {
     pub source_language: String,
     pub target_language: String,
     pub with_interlinear: bool,
+}
+
+/// Image chargée en mémoire pour l'extraction multimodale de texte (photographies de pages / ouvrages anciens).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImagePayload {
+    pub mime_type: String,
+    pub data: Vec<u8>,
+    pub label: Option<String>,
+}
+
+impl ImagePayload {
+    /// Charge un fichier image (`.png`, `.jpg`, `.jpeg`, `.webp`) et détecte automatiquement son type MIME.
+    pub fn from_path(path: impl AsRef<Path>) -> Result<Self> {
+        let path_ref = path.as_ref();
+        let bytes = fs::read(path_ref)?;
+        if bytes.is_empty() {
+            return Err(MagisterError::Validation(format!(
+                "Fasciculus imaginis vacuus est : {}",
+                path_ref.display()
+            )));
+        }
+        let mime_type = detect_image_mime(&bytes, path_ref);
+        let label = path_ref
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(ToOwned::to_owned);
+        Ok(Self {
+            mime_type,
+            data: bytes,
+            label,
+        })
+    }
+}
+
+fn detect_image_mime(bytes: &[u8], path: &Path) -> String {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return "image/png".to_string();
+    }
+    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        return "image/jpeg".to_string();
+    }
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return "image/webp".to_string();
+    }
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("png") => "image/png".to_string(),
+        Some("webp") => "image/webp".to_string(),
+        Some("gif") => "image/gif".to_string(),
+        _ => "image/jpeg".to_string(),
+    }
+}
+
+/// Requête d'importation d'un texte unique à partir d'une ou plusieurs photographies d'ouvrage.
+#[derive(Debug, Clone)]
+pub struct OcrImportRequest {
+    pub images: Vec<ImagePayload>,
+    pub source_language: String,
+    pub target_language: String,
+    pub custom_instructions: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawOcrTranscription {
+    title: Option<String>,
+    author: Option<String>,
+    #[serde(default)]
+    paragraphs: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -227,6 +300,29 @@ pub fn text_generation_schema() -> Value {
     })
 }
 
+/// Schéma JSON attendu par Gemini pour l'extraction philologique d'un texte depuis des photographies.
+pub fn ocr_transcription_schema() -> Value {
+    json!({
+        "type": "OBJECT",
+        "properties": {
+            "title": {
+                "type": "STRING",
+                "description": "Title of the work or passage visible in the photographed pages, or a concise fitting Latin title if no heading is visible"
+            },
+            "author": {
+                "type": "STRING",
+                "description": "Author of the work if identifiable from the heading or text, otherwise 'Incertus Auctor'"
+            },
+            "paragraphs": {
+                "type": "ARRAY",
+                "items": { "type": "STRING" },
+                "description": "Ordered paragraphs of the transcribed text in the original source language, seamlessly joined across all provided photographs"
+            }
+        },
+        "required": ["title", "author", "paragraphs"]
+    })
+}
+
 /// Schéma JSON attendu par Gemini pour la génération de gloses interlinéaires sur une séquence de tokens.
 pub fn gloss_generation_schema() -> Value {
     json!({
@@ -421,6 +517,11 @@ impl GeminiClient {
     }
 
     async fn call_structured(&self, full_prompt: &str, schema: Value) -> Result<String> {
+        self.call_structured_parts(vec![json!({ "text": full_prompt })], schema)
+            .await
+    }
+
+    async fn call_structured_parts(&self, parts: Vec<Value>, schema: Value) -> Result<String> {
         let endpoint = format!(
             "{}/models/{}:generateContent",
             self.base_url.trim_end_matches('/'),
@@ -430,9 +531,7 @@ impl GeminiClient {
         let payload = json!({
             "contents": [
                 {
-                    "parts": [
-                        { "text": full_prompt }
-                    ]
+                    "parts": parts
                 }
             ],
             "generationConfig": {
@@ -467,10 +566,99 @@ impl GeminiClient {
             .and_then(|p| p.text)
             .filter(|t| !t.trim().is_empty())
             .ok_or_else(|| {
-                MagisterError::EmptyAiResponse("Aucun candidat JSON retourné.".to_string())
+                MagisterError::EmptyAiResponse("Nullus candidatus JSON redditus est.".to_string())
             })?;
 
         Ok(text)
+    }
+
+    /// Extrait un texte unique à partir d'une ou plusieurs photographies (y compris d'éditions anciennes)
+    /// puis génère automatiquement ses gloses interlinéaires par lots résilients :
+    /// 1. **Étape Vision OCR philologique** : fusionne toutes les pages dans l'ordre, résout les ligatures anciennes
+    ///    et césures de fin de ligne/page, et applique les consignes éventuelles de l'utilisateur.
+    /// 2. **Étape Gloses interlinéaires** : enrichit mot-à-mot les paragraphes extraits dans la langue cible.
+    pub async fn import_text_from_images(&self, req: &OcrImportRequest) -> Result<TextDocument> {
+        if req.images.is_empty() {
+            return Err(MagisterError::Validation(
+                "Nulla imago selecta est.".to_string(),
+            ));
+        }
+
+        let src_name = human_language_name(&req.source_language);
+        let mut parts: Vec<Value> = Vec::with_capacity(req.images.len() + 1);
+
+        for img in &req.images {
+            let b64 = base64::engine::general_purpose::STANDARD.encode(&img.data);
+            parts.push(json!({
+                "inlineData": {
+                    "mimeType": img.mime_type,
+                    "data": b64
+                }
+            }));
+        }
+
+        let mut instruction = format!(
+            "You are an expert philologist and paleographer specializing in classical and modern editions, including old printed books.\n\
+             Carefully transcribe the text written in '{src_name}' across ALL {} provided image(s), in their exact sequence, into ONE unified work.\n\
+             Rules for antiquarian and printed book photographs:\n\
+             - Rejoin words split by end-of-line or end-of-page hyphens seamlessly.\n\
+             - Accurately preserve diacritics (especially Ancient Greek polytonic breathings, accents, and iota subscripts).\n\
+             - Normalize archaic typographic ligatures (e.g., long 'ſ' -> 's', Renaissance Greek ligatures -> standard Unicode letters).\n\
+             - Ignore running page headers, page numbers, marginal line numbers, and bottom critical apparatus/footnotes UNLESS the user's custom instructions ask otherwise.\n\
+             - Return clean ordered paragraphs in the JSON schema requested.",
+            req.images.len()
+        );
+
+        if let Some(custom) = req
+            .custom_instructions
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            instruction.push_str("\n\nAdditional user instructions (MUST be respected):\n");
+            instruction.push_str(custom);
+        }
+
+        parts.push(json!({ "text": instruction }));
+
+        let raw_ocr_json = self
+            .call_structured_parts(parts, ocr_transcription_schema())
+            .await?;
+        let ocr_data: RawOcrTranscription = serde_json::from_str(&raw_ocr_json)?;
+
+        let joined_paragraphs = ocr_data
+            .paragraphs
+            .into_iter()
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+
+        if joined_paragraphs.is_empty() {
+            return Err(MagisterError::EmptyAiResponse(
+                "Nullus textus ex imaginibus extrahi potuit.".to_string(),
+            ));
+        }
+
+        let title = ocr_data
+            .title
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "Textus ex Imaginibus".to_string());
+        let author = ocr_data
+            .author
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "Incertus Auctor".to_string());
+
+        let base_doc = create_document_from_raw(
+            title,
+            author,
+            &req.source_language,
+            &req.target_language,
+            &joined_paragraphs,
+        )?;
+
+        self.generate_glosses_for_document(&base_doc, Some(&req.target_language))
+            .await
     }
 
     /// Génère un nouveau texte complet (avec ou sans gloses interlinéaires) à partir d'une consigne libre.

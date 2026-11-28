@@ -43,6 +43,12 @@ pub fn view_global_header<'a>(
             palette
         ),
         nav_tab_button(
+            "Fasti Romani",
+            ActiveTab::RomanCalendar,
+            active_tab,
+            palette
+        ),
+        nav_tab_button(
             "Ludus Declinationum",
             ActiveTab::Declensions,
             active_tab,
@@ -55,7 +61,7 @@ pub fn view_global_header<'a>(
             palette
         ),
     ]
-    .spacing(6)
+    .spacing(5)
     .align_y(Alignment::Center);
 
     let mode_label = match theme_mode {

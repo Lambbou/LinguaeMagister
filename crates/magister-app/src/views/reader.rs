@@ -237,7 +237,16 @@ fn view_reader_topbar<'a>(props: &ReaderViewProps<'a>) -> Element<'a, Message> {
         )
         .on_press_maybe(can_act.then_some(Message::OpenImportModal))
         .style(btn_primary(p))
-        .padding([8, 14]),
+        .padding([8, 13]),
+        button(
+            text("📷 Ex Imaginibus")
+                .font(SANS_SEMIBOLD)
+                .size(13)
+                .shaping(text::Shaping::Advanced)
+        )
+        .on_press_maybe(can_act.then_some(Message::OpenPhotoImportModal))
+        .style(btn_primary(p))
+        .padding([8, 13]),
         button(
             text("✦ Generare Novum")
                 .font(SANS_SEMIBOLD)
@@ -246,7 +255,7 @@ fn view_reader_topbar<'a>(props: &ReaderViewProps<'a>) -> Element<'a, Message> {
         )
         .on_press_maybe(can_act.then_some(Message::OpenGenerateModal))
         .style(btn_primary(p))
-        .padding([8, 14]),
+        .padding([8, 13]),
         button(
             text("⇄ Fondere Textus")
                 .font(SANS_SEMIBOLD)
@@ -255,9 +264,9 @@ fn view_reader_topbar<'a>(props: &ReaderViewProps<'a>) -> Element<'a, Message> {
         )
         .on_press_maybe((can_act && props.texts.len() >= 2).then_some(Message::OpenMergeModal))
         .style(btn_primary(p))
-        .padding([8, 14]),
+        .padding([8, 13]),
     ]
-    .spacing(10)
+    .spacing(8)
     .align_y(Alignment::Center);
 
     let mut right_controls = row![].spacing(8).align_y(Alignment::Center);

@@ -10,7 +10,7 @@
 
 **Linguae Magister** est une application de bureau native écrite **100 % en Rust** (rendu GPU via `Iced`, base SQLite statique embarquée via `rusqlite`) dédiée à l'apprentissage immersif des langues classiques (latin, grec ancien) et modernes (allemand, italien, grec moderne).
 
-Son cœur repose sur la **lecture interlinéaire à stabilité géométrique absolue** (zéro *layout shift*), complétée par l'intelligence artificielle **Google Gemini**, un **planificateur hebdomadaire** et **900 exercices grammaticaux** pilotés par répétition espacée (**système Leitner**).
+Son cœur repose sur la **lecture interlinéaire à stabilité géométrique absolue** (zéro *layout shift*), complétée par l'intelligence artificielle **Google Gemini** (génération, gloses, et extraction OCR depuis photographies d'ouvrages anciens), un **calendrier romain interactif (`Fasti Romani`)**, un **planificateur hebdomadaire** et **900 exercices grammaticaux** pilotés par répétition espacée (**système Leitner**).
 
 ---
 
@@ -53,21 +53,25 @@ GEMINI_API_KEY=AIzaSy...
 
 ---
 
-## 📖 Usus (Les 5 Espaces de Travail)
+## 📖 Usus (Les 6 Espaces de Travail)
 
 La barre de navigation supérieure est rédigée en **latin** afin de préserver l'immersion humaniste, et propose un commutateur instantané entre le thème parchemin clair (**`Lux`**) et le thème cuivre sombre (**`Nox`**).
 
-1. **`Atrium` (Portail d'accueil)** : Vue synthétique affichant le nombre de textes conservés, le pourcentage d'accomplissement de la semaine et le nombre d'exercices maîtrisés (`Arca V`) en déclinaisons et conjugaisons.
+1. **`Atrium` (Portail d'accueil)** : Vue synthétique affichant le nombre de textes conservés, la date romaine du jour, le pourcentage d'accomplissement de la semaine et le nombre d'exercices maîtrisés (`Arca V`) en déclinaisons et conjugaisons.
 2. **`Lectio Litterarum` (Lecteur interlinéaire & Bibliothèque)** :
-   * **`Index Textuum` (Bandeau gauche)** : Liste des œuvres, langue source, compteur de mots, badge `INTERLINEARIA`, modification (`✎`) et suppression (`✕`).
+   * **`Index Textuum` (Bandeau gauche)** : Liste des œuvres, langue source, compteur de mots, badge `INTERLINEARIA`, modification (`✎`) et suppression (`×`).
    * **Zone de lecture centrale** : Affiche chaque mot en police **Cardo** au-dessus de sa glose en rouge terre cuite (**Outfit**), avec réglage de corps (`A-` / `A+`).
    * **`Monstrare / Occultare Interlinearia`** : Masque ou révèle instantanément les gloses par transparence chromatique en conservant strictement les boîtes englobantes (aucun saut vertical ni décalage horizontal).
-   * **`Importare Textum`** : Importation d'un texte brut (segmenté automatiquement) ou d'un fichier `.json` natif via le sélecteur de fichiers de l'OS.
+   * **`Importare Textum` & `📷 Ex Imaginibus`** : Importation d'un texte brut, d'un fichier `.json` natif, ou **extraction OCR + gloses interlinéaires à partir d'une ou plusieurs photographies de pages** (y compris d'ouvrages anciens, fusionnées en un seul texte avec instructions personnalisées optionnelles au LLM).
    * **`Generare Novum` / `Generare sequentia` / `Addere Interlinearia`** : Création d'un texte inédit, prolongation stylistique d'un texte existant, ou génération de gloses par lots résilients via `gemini-2.5-flash`.
    * **`Fondere Textus`** : Fusion ordonnée de deux ou plusieurs textes en un seul document.
-3. **`Ordo Hebdomadalis` (Planificateur sur 7 jours)** : Suivi quotidien (*Dies Lunae* à *Dies Solis*) avec Latin et Grec ancien chaque jour, objectifs éditables et sauvegarde automatique.
-4. **`Ludus Declinationum` (Jeu Leitner — 400 exercices)** : Sessions QCM de 10 questions pondérées (Latin, Grec ancien, Allemand, Grec moderne) avec indices grammaticaux commutables et explications détaillées.
-5. **`Ludus Conjugationum` (Jeu Leitner — 500 exercices)** : Sessions QCM Leitner de 10 questions sur 5 langues (Latin, Grec ancien, Allemand, Italien, Grec moderne).
+3. **`Fasti Romani` (Calendrier romain interactif)** :
+   * **Grande phrase latine centrée** exprimant la date romaine sélectionnée en années **AUC** (*ab Urbe condita*) et équivalent grégorien/julien (`a.Chr.n.` / `p.Chr.n.`).
+   * **Curseur d'évolution historique** permettant de naviguer entre le calendrier archaïque à 10 mois de Romulus (304 j.), le calendrier républicain de Numa (12 mois, 355 j.), la réforme solaire de Jules César (*Iulius*) et le parachèvement d'Auguste (*Augustus*, années bissextiles avec *ante diem bis sextum Kalendas Martias*).
+   * **Grille cliquable des jours** avec lettres nundinales (`A`–`H`), fêtes romaines (`★`) et explication philologique complète du décompte inclusif (*Kalendae*, *Nonae*, *Idus*, *pridie*, *ante diem*).
+4. **`Ordo Hebdomadalis` (Planificateur sur 7 jours)** : Suivi quotidien (*Dies Lunae* à *Dies Solis*) avec Latin et Grec ancien chaque jour, objectifs éditables et sauvegarde automatique.
+5. **`Ludus Declinationum` (Jeu Leitner — 400 exercices)** : Sessions QCM de 10 questions pondérées (Latin, Grec ancien, Allemand, Grec moderne) avec indices grammaticaux commutables et explications détaillées.
+6. **`Ludus Conjugationum` (Jeu Leitner — 500 exercices)** : Sessions QCM Leitner de 10 questions sur 5 langues (Latin, Grec ancien, Allemand, Italien, Grec moderne).
 
 ---
 
