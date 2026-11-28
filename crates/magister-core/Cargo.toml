@@ -6,5 +6,12 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-# External crates (serde, serde_json, rusqlite, reqwest, tokio, uuid, thiserror)
-# will be enabled in Phase 1 of the Rust refactoring plan.
+rand.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
