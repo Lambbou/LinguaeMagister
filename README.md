@@ -1,78 +1,73 @@
-# Linguae Magister
+# Linguae Magister (`v0.2.0`)
 
-*Lectio litterarum antiquarum cum glosis interlinearibus.*
+*Platforma discendi linguarum antiquarum recentiorumque cum glosis interlinearibus.*
 
-![Interface principale de Linguae Magister](LinguaeMagisterUI.png "Linguae Magister")
+![Interface historique de Linguae Magister](LinguaeMagisterUI.png "Linguae Magister")
 
-**Linguae Magister** est une application web moderne (Next.js / SQLite) conçue pour les apprenants de langues anciennes (grec ancien et latin). Elle permet de lire des textes littéraires avec des traductions interlinéaires mot-à-mot dynamiques, d'importer de nouveaux textes et d'utiliser l'intelligence artificielle (Gemini) pour générer des textes ou des gloses d'apprentissage.
+**Linguae Magister** est une application de bureau native écrite **100 % en Rust** (rendu GPU via `Iced`, base SQLite statique embarquée via `rusqlite`) dédiée à l'apprentissage immersif des langues classiques (latin, grec ancien) et modernes (allemand, italien, grec moderne).
+
+Son cœur repose sur la **lecture interlinéaire à stabilité géométrique absolue** (zéro *layout shift*), complétée par l'intelligence artificielle **Google Gemini**, un **planificateur hebdomadaire** et **900 exercices grammaticaux** pilotés par répétition espacée (**système Leitner**).
 
 ---
 
 ## 🚀 Praerequisita & Configura (Prérequis et Configuration)
 
 ### 1. Prérequis
-*   **Node.js** v18.0 ou supérieur.
-*   **NPM** ou **Yarn** ou **PNPM**.
-*   **Clé API Gemini** (Google AI Studio) pour la génération de textes et de gloses.
+* **Rust** (`rustup` / `cargo` édition 2021, version 1.80+ recommandée).
+* *(Optionnel)* **Clé API Google Gemini** ([Google AI Studio](https://aistudio.google.com)) pour les fonctions de génération et de traduction interlinéaire automatique. Sans clé API, la lecture, l'importation, la fusion, le planificateur et les 900 exercices Leitner fonctionnent **100 % hors-ligne**.
 
 ### 2. Configuration de l'API Gemini
-Créez un fichier `.env.local` à la racine du projet (ou utilisez celui déjà présent) et insérez votre clé API Gemini :
+Créez un fichier `.env.local` à la racine du dépôt (ou définissez la variable d'environnement `GEMINI_API_KEY`) :
+
 ```env
 GEMINI_API_KEY=AIzaSy...
 ```
-*Note : L'application lit également la clé directement si le fichier contient uniquement la clé brute.*
+
+*Note : L'application accepte aussi un fichier `.env.local` contenant directement la clé brute, ou la saisie temporaire de la clé dans la fenêtre `Generare Novum`.*
 
 ---
 
-## 🛠️ Institutio (Installation)
+## 🛠️ Institutio (Compilation et Lancement)
 
-1.  Placez-vous dans le répertoire du projet :
-    ```bash
-    cd LinguaeMagister
-    ```
-2.  Installez les dépendances npm. Cette commande installera également automatiquement `better-sqlite3` pour la base de données SQLite et `@google/genai` :
-    ```bash
-    npm install
-    ```
-3.  Lancez le serveur de développement local :
-    ```bash
-    npm run dev
-    ```
-4.  Ouvrez votre navigateur à l'adresse suivante : [http://localhost:3000](http://localhost:3000).
-
----
-
-## 📖 Usus (Mode d'Emploi)
-
-L'interface de l'application est entièrement rédigée en **langue latine** pour une immersion totale dans les langues classiques.
-
-### 1. Interface de Lecture
-*   **Index Textuum (Bandeau gauche) :** Affiche la liste des textes disponibles, l'auteur, la langue originale et un indicateur `Interlinearia` si les gloses sont chargées.
-*   **Zone de lecture (Centre) :** Affiche le texte sélectionné. Chaque mot est disposé au-dessus de sa glose en rouge brique (terracotta).
-*   **Monstrare/Occultare Interlinearia (Menu supérieur) :** Permet d'activer ou de désactiver instantanément l'affichage des gloses interlinéaires. Grâce à notre technique CSS de calage vertical, le texte original reste parfaitement stable sans aucun saut de ligne lors du masquage.
-
-### 2. Importation de Textes (Importare Textum)
-Cliquez sur le bouton **`Importare Textum`** dans le menu supérieur pour importer vos propres textes :
-*   Entrez le **Titulus** (titre) et l'**Auctor** (auteur).
-*   Sélectionnez la langue originale (Grec ou Latin) et la langue cible des gloses.
-*   Copiez-collez le texte brut. L'application segmentera automatiquement le texte en paragraphes et en tokens de mots pour le rendu de lecture.
-
-### 3. Génération IA (Generare Novum)
-Cliquez sur le bouton **`Generare Novum`** pour utiliser l'API Gemini :
-*   Décrivez le texte souhaité (ex. *Une fable d'Ésope avec un renard et un raisin*).
-*   Choisissez la langue originale et la langue des gloses.
-*   Cochez **`Interlinearia confestim addere`** pour que Gemini génère immédiatement la traduction mot-à-mot de chaque terme sous forme de schéma JSON structuré.
-
-### 4. Ajout de Gloses à un Texte (Addere Interlinearia)
-Si vous importez un texte brut sans traduction, ouvrez le texte et cliquez sur le bouton **`Addere Interlinearia`** dans le menu supérieur. L'application enverra les mots à Gemini pour générer et insérer automatiquement les gloses interlinéaires correspondantes.
+1. Placez-vous dans le répertoire du projet :
+   ```powershell
+   cd LinguaeMagister
+   ```
+2. Lancez l'application en mode développement :
+   ```powershell
+   cargo run -p magister-app
+   ```
+3. Pour compiler et lancer l'exécutable natif optimisé (sans fenêtre console sous Windows) :
+   ```powershell
+   cargo build --release
+   .\target\release\linguae-magister.exe
+   ```
+4. Pour exécuter la suite complète de tests unitaires et d'intégration :
+   ```powershell
+   cargo test --workspace
+   ```
 
 ---
 
-## 🏛️ Architectura (Architecture Technique)
+## 📖 Usus (Les 5 Espaces de Travail)
 
-*   **Next.js 14 (App Router) & TypeScript :** Structure moderne assurant un rendu rapide et une gestion propre des composants de lecture.
-*   **Double Mode Stockage (SQLite & JSON Fallback) :** 
-    *   Si le module natif `better-sqlite3` est installé (via `npm install`), l'application l'utilise pour stocker les textes de manière persistante dans `database.db`.
-    *   Si le projet s'exécute dans un environnement restreint (sans compilation de binaires natifs), l'application bascule automatiquement sur un système de fichiers JSON ultra-léger stocké dans le dossier `data/texts/` sans aucune interruption.
-*   **Baseline Alignment CSS (Garniture interlinéaire) :** Utilisation d'un conteneur `inline-flex` avec `flex-direction: column` et un interlignage dynamique afin que l'activation des gloses ne provoque aucun décalage visuel désagréable.
-*   **REST Gemini Client :** Appels directs à l'API Gemini par requêtes HTTP natives `fetch` (sans dépendance obligatoire au SDK) garantissant une compatibilité optimale.
+La barre de navigation supérieure est rédigée en **latin** afin de préserver l'immersion humaniste, et propose un commutateur instantané entre le thème parchemin clair (**`Lux`**) et le thème cuivre sombre (**`Nox`**).
+
+1. **`Atrium` (Portail d'accueil)** : Vue synthétique affichant le nombre de textes conservés, le pourcentage d'accomplissement de la semaine et le nombre d'exercices maîtrisés (`Arca V`) en déclinaisons et conjugaisons.
+2. **`Lectio Litterarum` (Lecteur interlinéaire & Bibliothèque)** :
+   * **`Index Textuum` (Bandeau gauche)** : Liste des œuvres, langue source, compteur de mots, badge `INTERLINEARIA`, modification (`✎`) et suppression (`✕`).
+   * **Zone de lecture centrale** : Affiche chaque mot en police **Cardo** au-dessus de sa glose en rouge terre cuite (**Outfit**), avec réglage de corps (`A-` / `A+`).
+   * **`Monstrare / Occultare Interlinearia`** : Masque ou révèle instantanément les gloses par transparence chromatique en conservant strictement les boîtes englobantes (aucun saut vertical ni décalage horizontal).
+   * **`Importare Textum`** : Importation d'un texte brut (segmenté automatiquement) ou d'un fichier `.json` natif via le sélecteur de fichiers de l'OS.
+   * **`Generare Novum` / `Generare sequentia` / `Addere Interlinearia`** : Création d'un texte inédit, prolongation stylistique d'un texte existant, ou génération de gloses par lots résilients via `gemini-2.5-flash`.
+   * **`Fondere Textus`** : Fusion ordonnée de deux ou plusieurs textes en un seul document.
+3. **`Ordo Hebdomadalis` (Planificateur sur 7 jours)** : Suivi quotidien (*Dies Lunae* à *Dies Solis*) avec Latin et Grec ancien chaque jour, objectifs éditables et sauvegarde automatique.
+4. **`Ludus Declinationum` (Jeu Leitner — 400 exercices)** : Sessions QCM de 10 questions pondérées (Latin, Grec ancien, Allemand, Grec moderne) avec indices grammaticaux commutables et explications détaillées.
+5. **`Ludus Conjugationum` (Jeu Leitner — 500 exercices)** : Sessions QCM Leitner de 10 questions sur 5 langues (Latin, Grec ancien, Allemand, Italien, Grec moderne).
+
+---
+
+## 🏛️ Architectura (Architecture Workspace Cargo)
+
+* **`crates/magister-core`** : Noyau métier pur (sans dépendance graphique) regroupant les modèles `serde`, le registre linguistique, le moteur SRS Leitner, les 900 exercices embarqués, le client asynchrone `GeminiClient` (`reqwest`, en-tête sensible `x-goog-api-key`, découpage par lots) et le moteur de persistance hybride `DualStorage` (`rusqlite` `bundled` + fallback JSON dans `data/`).
+* **`crates/magister-app`** : Interface graphique native rendue sur GPU via **Iced 0.13** (`wgpu`, `cosmic-text` et `rustybuzz` en mode `Shaping::Advanced` pour un rendu irréprochable du grec polytonique), embarquant directement les polices libres *Cardo* et *Outfit* dans l'exécutable.

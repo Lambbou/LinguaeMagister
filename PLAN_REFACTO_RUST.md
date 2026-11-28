@@ -101,6 +101,7 @@ LinguaeMagister/
 - [x] Vue *Atrium* (portail d'accueil avec compteurs dynamiques de textes, progression hebdomadaire et maîtrise Leitner `Arca V`) et vue *Ordo Hebdomadalis* (grille des 7 jours, bascule *Fait / À faire* et notes personnalisables persistées dans `DualStorage`).
 - [x] Arènes QCM *Ludus Declinationum* (400 questions : `lat`, `grc`, `deu`, `ell`) et *Ludus Conjugationum* (500 questions : `lat`, `grc`, `deu`, `ita`, `ell`) avec indices grammaticaux commutables, explications détaillées, écran *Finis Sessionis!* et persistance automatique des 5 boîtes Leitner.
 
-### Phase 5 — Nettoyage Legacy, Documentation & Release `v0.2.0`
-- [ ] Suppression des anciens fichiers Next.js/TypeScript (`src/`, `package.json`, `next.config.mjs`, `tsconfig.json`, `scratch/`).
-- [ ] Mise à jour de `README.md` et `documentation.md`, build `--release`, vérifications `clippy`/`test` et tag Git `v0.2.0`.
+### Phase 5 — Nettoyage Legacy, Documentation & Release `v0.2.0` *(Terminée)*
+- [x] Suppression des anciens fichiers Next.js/TypeScript (`src/`, `package.json`, `next.config.mjs`, `tsconfig.json`, `next-env.d.ts`, `scratch/`).
+- [x] Configuration Windows sans console parasite (`windows_subsystem = "windows"` en mode `--release`), mise à jour complète de `README.md` et `documentation.md`.
+- [x] Build optimisé `cargo build --release`, vérifications `cargo clippy -- -D warnings` / `cargo test --workspace` et création du tag Git `v0.2.0`.
