@@ -45,6 +45,19 @@ impl JsonFileStorage {
     fn leitner_path(&self) -> PathBuf {
         self.data_dir.join("leitner.json")
     }
+
+    fn seeded_items_path(&self) -> PathBuf {
+        self.data_dir.join("seeded_items.json")
+    }
+
+    fn read_seeded_set(&self) -> Result<std::collections::BTreeSet<String>> {
+        let path = self.seeded_items_path();
+        if !path.exists() {
+            return Ok(std::collections::BTreeSet::new());
+        }
+        let raw = fs::read_to_string(path)?;
+        Ok(serde_json::from_str(&raw)?)
+    }
 }
 
 impl StorageBackend for JsonFileStorage {
@@ -169,6 +182,19 @@ impl StorageBackend for JsonFileStorage {
         fs::create_dir_all(&self.data_dir)?;
         let pretty = serde_json::to_string_pretty(state)?;
         fs::write(self.leitner_path(), pretty)?;
+        Ok(())
+    }
+
+    fn has_seeded_item(&self, item_id: &str) -> Result<bool> {
+        Ok(self.read_seeded_set()?.contains(item_id))
+    }
+
+    fn mark_seeded_item(&self, item_id: &str) -> Result<()> {
+        fs::create_dir_all(&self.data_dir)?;
+        let mut set = self.read_seeded_set()?;
+        set.insert(item_id.to_string());
+        let pretty = serde_json::to_string_pretty(&set)?;
+        fs::write(self.seeded_items_path(), pretty)?;
         Ok(())
     }
 }

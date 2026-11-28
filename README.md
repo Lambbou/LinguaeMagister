@@ -53,6 +53,30 @@ GEMINI_API_KEY=AIzaSy...
 
 ---
 
+## 📦 Distributio & Renovatio (Installateurs & Mises à jour sans perte de données)
+
+### Séparation stricte des données utilisateur
+En mode installé, l'exécutable et la base de données sont strictement isolés afin qu'aucune mise à jour ne puisse écraser vos textes, gloses ou progrès Leitner :
+* **Windows** : exécutable dans `%LOCALAPPDATA%\Programs\LinguaeMagister\` • données préservées dans **`%APPDATA%\LinguaeMagister\database.db`** (avec sauvegardes automatiques dans `backups/` avant toute migration de schéma).
+* **Linux (XDG)** : exécutable dans `~/.local/bin/linguae-magister` • données préservées dans **`~/.local/share/linguae-magister/database.db`** et configuration dans `~/.config/linguae-magister/`.
+* **Mode Développement / Portable** : si `Cargo.toml` ou un fichier `.portable` est présent à côté du binaire, le dossier local est utilisé.
+
+### Générer les paquets d'installation
+* **Windows (`Inno Setup 6` + archive `.zip` + `SHA256SUMS.txt`)** :
+  ```powershell
+  pwsh ./installer/windows/build-installer.ps1
+  ```
+* **Linux (`install.sh` + archive `.tar.gz` + `SHA256SUMS.txt`)** :
+  ```sh
+  sh ./installer/linux/package-linux.sh
+  # Installation ou mise à jour locale sans toucher à database.db :
+  sh ./installer/linux/install.sh
+  sh ./installer/linux/install.sh --update
+  ```
+* **GitHub Actions (`.github/workflows/release.yml`)** : pousser un tag `v*.*.*` compile automatiquement les binaires Windows et Linux, fabrique l'installateur `.exe` et l'archive `.tar.gz`, génère `SHA256SUMS.txt` et publie la *GitHub Release* détectée par le bouton **`Renovatio Programmatis`** intégré à l'application.
+
+---
+
 ## 📖 Usus (Les 6 Espaces de Travail)
 
 La barre de navigation supérieure est rédigée en **latin** afin de préserver l'immersion humaniste, et propose un commutateur instantané entre le thème parchemin clair (**`Lux`**) et le thème cuivre sombre (**`Nox`**).

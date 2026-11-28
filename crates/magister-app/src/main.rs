@@ -17,8 +17,10 @@ use magister_core::leitner::{compute_box_stats, LeitnerState};
 use magister_core::roman_calendar::{build_month_days, to_roman_numeral, CalendarEra};
 use magister_core::text_ops::{create_document_from_raw, merge_documents};
 use magister_core::{
-    DayId, DualStorage, ExerciseBank, ExerciseKind, StorageBackend, TextDocument, TextSummary,
-    WeeklyPlannerState,
+    launch_update_installer, open_in_system, resolve_app_paths, AppStorageLayout, DayId,
+    DualStorage, ExerciseBank, ExerciseKind, InstallerLaunchOutcome, RuntimeDataMode,
+    StorageBackend, TextDocument, TextSummary, UpdateClient, UpdateInfo, WeeklyPlannerState,
+    APP_VERSION,
 };
 
 use crate::state::{
@@ -144,12 +146,24 @@ pub enum Message {
     NextQuizQuestion(ExerciseKind),
     ToggleQuizHint(ExerciseKind),
     RestartQuiz(ExerciseKind),
+
+    // Renovatio Programmatis (Mises à jour assistées GitHub Releases)
+    OpenUpdateModal,
+    CheckForUpdatesNow,
+    UpdateCheckCompleted {
+        silent: bool,
+        result: Result<Option<UpdateInfo>, String>,
+    },
+    StartAssistedUpdate,
+    AssistedUpdateCompleted(Result<InstallerLaunchOutcome, String>),
+    OpenReleaseWebPage,
+    OpenUserDataDir,
 }
 
 pub struct MagisterApp {
     storage: Arc<DualStorage>,
+    storage_layout: AppStorageLayout,
     exercise_bank: ExerciseBank,
-    workspace_dir: PathBuf,
     active_tab: ActiveTab,
     theme_mode: ThemeMode,
 
@@ -172,56 +186,73 @@ pub struct MagisterApp {
     ocr_instructions_editor: text_editor::Content,
     generate_prompt_editor: text_editor::Content,
 
-    // Statut asynchrone
+    // Statut asynchrone & mises à jour
     is_busy: bool,
     busy_label: Option<String>,
     status_error: Option<String>,
     session_api_key: Option<String>,
+    available_update: Option<UpdateInfo>,
 }
 
-fn resolve_workspace_dir() -> PathBuf {
-    let has_markers = |dir: &std::path::Path| {
-        dir.join("database.db").exists()
-            || dir.join("De_Oratore_1.json").exists()
-            || dir.join("data").join("texts").exists()
-    };
-
-    if let Ok(cwd) = std::env::current_dir() {
-        if has_markers(&cwd) {
-            return cwd;
-        }
-        for ancestor in cwd.ancestors().skip(1) {
-            if has_markers(ancestor) {
-                return ancestor.to_path_buf();
-            }
-        }
-    }
-
-    if let Ok(exe) = std::env::current_exe() {
-        for ancestor in exe.ancestors().skip(1) {
-            if has_markers(ancestor) {
-                return ancestor.to_path_buf();
-            }
-        }
-    }
-
-    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+fn spawn_update_check_task(silent: bool) -> Task<Message> {
+    Task::perform(
+        async move {
+            let client = UpdateClient::new_default().map_err(|e| e.to_string())?;
+            client
+                .check_for_update(APP_VERSION)
+                .await
+                .map_err(|e| e.to_string())
+        },
+        move |result| Message::UpdateCheckCompleted { silent, result },
+    )
 }
 
 impl MagisterApp {
     fn boot() -> (Self, Task<Message>) {
-        Self::boot_in_dir(resolve_workspace_dir())
+        let layout = resolve_app_paths();
+        let (app, _) = Self::boot_with_layout(layout, true);
+        // Vérification silencieuse au démarrage en tâche de fond (aucune erreur affichée hors-ligne)
+        (app, spawn_update_check_task(true))
     }
 
+    #[cfg(test)]
     fn boot_in_dir(workspace_dir: PathBuf) -> (Self, Task<Message>) {
-        let db_path = workspace_dir.join("database.db");
-        let data_dir = workspace_dir.join("data");
-        let seed_path = workspace_dir.join("De_Oratore_1.json");
+        let layout = AppStorageLayout::from_single_root(workspace_dir, RuntimeDataMode::DevWorkspace);
+        Self::boot_with_layout(layout, false)
+    }
 
-        let storage = Arc::new(
-            DualStorage::open(&db_path, &data_dir).expect("initialisation de DualStorage"),
-        );
-        let _ = storage.bootstrap(Some(&seed_path), Some(&data_dir));
+    fn boot_with_layout(
+        storage_layout: AppStorageLayout,
+        include_embedded_corpus: bool,
+    ) -> (Self, Task<Message>) {
+        let storage_res = DualStorage::open_layout(&storage_layout);
+        let (storage, startup_err) = match storage_res {
+            Ok(s) => (Arc::new(s), None),
+            Err(e) => {
+                // Par ex. DatabaseNewerThanApp : basculer sur un dossier JSON temporaire en lecture sûre
+                // tout en affichant immédiatement l'alerte à l'utilisateur sans toucher à database.db !
+                let safe_fallback_dir = storage_layout.data_dir.join("safe_readonly_fallback");
+                let fallback = DualStorage::open_with_backups(
+                    storage_layout.data_dir.join("not_a_db_dir"),
+                    &safe_fallback_dir,
+                    None,
+                )
+                .expect("initialisation du fallback JSON de secours");
+                let _ = std::fs::create_dir_all(storage_layout.data_dir.join("not_a_db_dir"));
+                (Arc::new(fallback), Some(e.to_string()))
+            }
+        };
+
+        if startup_err.is_none() {
+            if include_embedded_corpus {
+                let _ = storage.bootstrap_layout(&storage_layout);
+            } else {
+                let _ = storage.bootstrap(
+                    storage_layout.legacy_seed_file.as_deref(),
+                    storage_layout.scan_texts_dir.as_deref(),
+                );
+            }
+        }
 
         let exercise_bank =
             ExerciseBank::load_embedded().expect("chargement des 900 exercices embarqués");
@@ -249,8 +280,8 @@ impl MagisterApp {
 
         let app = Self {
             storage,
+            storage_layout,
             exercise_bank,
-            workspace_dir,
             active_tab: ActiveTab::Home,
             theme_mode: ThemeMode::ParchmentLight,
             texts,
@@ -268,8 +299,9 @@ impl MagisterApp {
             generate_prompt_editor: text_editor::Content::new(),
             is_busy: false,
             busy_label: None,
-            status_error: None,
+            status_error: startup_err,
             session_api_key: None,
+            available_update: None,
         };
 
         (app, Task::none())
@@ -283,7 +315,17 @@ impl MagisterApp {
         self.session_api_key
             .as_deref()
             .is_some_and(|k| !k.trim().is_empty())
-            || resolve_gemini_api_key(Some(&self.workspace_dir)).is_some()
+            || resolve_gemini_api_key(Some(&self.storage_layout.config_dir)).is_some()
+    }
+
+    fn persist_api_key_if_installed(&self, key: &str) {
+        if self.storage_layout.mode == RuntimeDataMode::InstalledOsData {
+            let env_file = self.storage_layout.config_dir.join(".env.local");
+            if !env_file.exists() {
+                let _ = std::fs::create_dir_all(&self.storage_layout.config_dir);
+                let _ = std::fs::write(&env_file, format!("GEMINI_API_KEY={}\n", key.trim()));
+            }
+        }
     }
 
     fn build_gemini_client(&self) -> Result<GeminiClient, String> {
@@ -293,9 +335,11 @@ impl MagisterApp {
             .map(str::trim)
             .filter(|k| !k.is_empty())
         {
+            self.persist_api_key_if_installed(override_key);
             GeminiClient::with_api_key(override_key).map_err(|e| e.to_string())
         } else {
-            GeminiClient::from_env_or_dir(Some(&self.workspace_dir)).map_err(|e| e.to_string())
+            GeminiClient::from_env_or_dir(Some(&self.storage_layout.config_dir))
+                .map_err(|e| e.to_string())
         }
     }
 
@@ -1170,12 +1214,152 @@ impl MagisterApp {
                 );
                 Task::none()
             }
+
+            // --- Renovatio Programmatis (Mises à jour assistées) ---
+            Message::OpenUpdateModal => {
+                self.modal = ActiveModal::Update {
+                    checking: false,
+                    downloading: false,
+                    status_note: None,
+                    error: None,
+                };
+                Task::none()
+            }
+            Message::CheckForUpdatesNow => {
+                self.modal = ActiveModal::Update {
+                    checking: true,
+                    downloading: false,
+                    status_note: None,
+                    error: None,
+                };
+                spawn_update_check_task(false)
+            }
+            Message::UpdateCheckCompleted { silent, result } => {
+                match result {
+                    Ok(maybe_update) => {
+                        self.available_update = maybe_update;
+                        if let ActiveModal::Update {
+                            checking,
+                            error,
+                            status_note,
+                            ..
+                        } = &mut self.modal
+                        {
+                            *checking = false;
+                            *error = None;
+                            if self.available_update.is_none() && !silent {
+                                *status_note = Some(
+                                    "Nulla versio recentior inventa est in GitHub Releases."
+                                        .to_string(),
+                                );
+                            }
+                        }
+                    }
+                    Err(err_msg) => {
+                        if !silent {
+                            if let ActiveModal::Update {
+                                checking, error, ..
+                            } = &mut self.modal
+                            {
+                                *checking = false;
+                                *error = Some(format!(
+                                    "Inquisitio versionis defecit : {err_msg}"
+                                ));
+                            }
+                        }
+                    }
+                }
+                Task::none()
+            }
+            Message::StartAssistedUpdate => {
+                let Some(upd_info) = self.available_update.clone() else {
+                    return Task::none();
+                };
+                if let ActiveModal::Update {
+                    downloading,
+                    error,
+                    status_note,
+                    ..
+                } = &mut self.modal
+                {
+                    *downloading = true;
+                    *error = None;
+                    *status_note = None;
+                }
+                let updates_dir = self.storage_layout.updates_dir.clone();
+                Task::perform(
+                    async move {
+                        let client = UpdateClient::new_default().map_err(|e| e.to_string())?;
+                        let verified = client
+                            .download_and_verify(&upd_info, &updates_dir)
+                            .await
+                            .map_err(|e| e.to_string())?;
+                        launch_update_installer(&verified).map_err(|e| e.to_string())
+                    },
+                    Message::AssistedUpdateCompleted,
+                )
+            }
+            Message::AssistedUpdateCompleted(result) => {
+                match result {
+                    Ok(InstallerLaunchOutcome::LaunchedInstallerShouldExit) => iced::exit(),
+                    Ok(InstallerLaunchOutcome::UpdatedInPlaceRestartRecommended(detail)) => {
+                        if let ActiveModal::Update {
+                            downloading,
+                            status_note,
+                            error,
+                            ..
+                        } = &mut self.modal
+                        {
+                            *downloading = false;
+                            *error = None;
+                            let suffix = if detail.is_empty() {
+                                String::new()
+                            } else {
+                                format!(" ({detail})")
+                            };
+                            *status_note = Some(format!(
+                                "Renovatio perfecta est{suffix}. Quaeso claude et reape programma."
+                            ));
+                        }
+                        Task::none()
+                    }
+                    Err(err_msg) => {
+                        if let ActiveModal::Update {
+                            downloading, error, ..
+                        } = &mut self.modal
+                        {
+                            *downloading = false;
+                            *error = Some(err_msg);
+                        }
+                        Task::none()
+                    }
+                }
+            }
+            Message::OpenReleaseWebPage => {
+                let url = self
+                    .available_update
+                    .as_ref()
+                    .map(|u| u.html_url.as_str())
+                    .unwrap_or("https://github.com/Lambbou/LinguaeMagister/releases");
+                let _ = open_in_system(url);
+                Task::none()
+            }
+            Message::OpenUserDataDir => {
+                let _ = self.storage_layout.ensure_dirs();
+                let _ = open_in_system(&self.storage_layout.data_dir.to_string_lossy());
+                Task::none()
+            }
         }
     }
 
     fn view(&self) -> Element<'_, Message> {
         let palette = self.theme_mode.palette();
-        let header = view_global_header(self.active_tab, self.theme_mode, palette);
+        let header = view_global_header(
+            self.active_tab,
+            self.theme_mode,
+            self.available_update.as_ref(),
+            palette,
+        );
 
         let workspace: Element<'_, Message> = match self.active_tab {
             ActiveTab::Home => {
@@ -1238,6 +1422,8 @@ impl MagisterApp {
             raw_import_editor: &self.raw_import_editor,
             ocr_instructions_editor: &self.ocr_instructions_editor,
             generate_prompt_editor: &self.generate_prompt_editor,
+            available_update: self.available_update.as_ref(),
+            storage_layout: &self.storage_layout,
             is_busy: self.is_busy,
             has_env_api_key: self.has_configured_api_key(),
             palette,
@@ -1363,5 +1549,25 @@ mod tests {
         let _ = app.view();
         let _ = app.update(Message::SwitchTab(ActiveTab::Conjugations));
         let _ = app.view();
+
+        // 6. Modale Renovatio Programmatis (badge header + notes de version)
+        let _ = app.update(Message::OpenUpdateModal);
+        let _ = app.view();
+        let _ = app.update(Message::UpdateCheckCompleted {
+            silent: false,
+            result: Ok(Some(UpdateInfo {
+                current_version: "0.2.0".to_string(),
+                latest_version: "0.3.0".to_string(),
+                title: "Linguae Magister v0.3.0".to_string(),
+                release_notes: "Novitates probationis.".to_string(),
+                html_url: "https://github.com/Lambbou/LinguaeMagister/releases/tag/v0.3.0"
+                    .to_string(),
+                platform_asset: None,
+                checksum_asset: None,
+            })),
+        });
+        assert!(app.available_update.is_some());
+        let _ = app.view();
+        let _ = app.update(Message::CloseModal);
     }
 }
