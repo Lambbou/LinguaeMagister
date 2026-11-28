@@ -21,7 +21,7 @@ use magister_core::{
 use crate::state::{ActiveModal, ActiveTab, ImportMode, LanguageChoice, QuizSession};
 use crate::theme::{
     ThemeMode, FONT_CARDO_BOLD_BYTES, FONT_CARDO_ITALIC_BYTES, FONT_CARDO_REGULAR_BYTES,
-    FONT_OUTFIT_BYTES, LOGO_SIGILLUM_PNG_BYTES, SANS_REGULAR,
+    FONT_OUTFIT_BYTES, LOGO_SIGILLUM_WINDOW_PNG_BYTES, SANS_REGULAR,
 };
 use crate::views::header::view_global_header;
 use crate::views::home::{view_home, HomeViewProps};
@@ -31,10 +31,10 @@ use crate::views::quiz::view_quiz;
 use crate::views::reader::{view_reader, ReaderViewProps};
 
 fn main() -> iced::Result {
-    let window_icon = iced::window::icon::from_file_data(LOGO_SIGILLUM_PNG_BYTES, None).ok();
+    let window_icon = iced::window::icon::from_file_data(LOGO_SIGILLUM_WINDOW_PNG_BYTES, None).ok();
 
     iced::application(
-        "Linguae Magister — Platforma Discendi",
+        "Linguae Magister — Schola Linguarum",
         MagisterApp::update,
         MagisterApp::view,
     )
@@ -1039,8 +1039,14 @@ mod tests {
             );
         }
 
-        let icon = iced::window::icon::from_file_data(LOGO_SIGILLUM_PNG_BYTES, None);
-        assert!(icon.is_ok(), "Sigillum Aldinum PNG must decode as window icon");
+        let icon = iced::window::icon::from_file_data(LOGO_SIGILLUM_WINDOW_PNG_BYTES, None);
+        assert!(icon.is_ok(), "Sigillum Mini 48x48 PNG must decode as window icon");
+        assert!(
+            std::str::from_utf8(crate::theme::LOGO_SIGILLUM_MINI_SVG_BYTES)
+                .unwrap()
+                .contains("<svg"),
+            "Header SVG logo must be valid UTF-8 SVG"
+        );
     }
 
     #[test]

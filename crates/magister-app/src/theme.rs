@@ -9,12 +9,24 @@ pub const FONT_CARDO_ITALIC_BYTES: &[u8] =
     include_bytes!("../../../assets/fonts/Cardo-Italic.ttf");
 pub const FONT_OUTFIT_BYTES: &[u8] = include_bytes!("../../../assets/fonts/Outfit-Regular.ttf");
 
-/// Logo officiel retenu : *Sigillum Aldinum* (PNG 512x512 à angles détourés transparents).
-pub const LOGO_SIGILLUM_PNG_BYTES: &[u8] =
-    include_bytes!("../../../assets/logos/sigillum_aldinum.png");
+/// Version vectorielle SVG simplifiée de *Sigillum Aldinum* pour un rendu infiniment net dans la barre d'application.
+pub const LOGO_SIGILLUM_MINI_SVG_BYTES: &[u8] =
+    include_bytes!("../../../assets/logos/sigillum_mini.svg");
 
-pub fn app_logo_handle() -> iced::widget::image::Handle {
-    iced::widget::image::Handle::from_bytes(LOGO_SIGILLUM_PNG_BYTES)
+/// Icône plein-cadre pré-échantillonnée (48x48) dédiée à la barre de titre système de l'OS.
+pub const LOGO_SIGILLUM_WINDOW_PNG_BYTES: &[u8] =
+    include_bytes!("../../../assets/logos/sigillum_mini_48.png");
+
+/// Médaillon détaillé pré-échantillonné (120x120) pour l'en-tête du portail *Atrium*.
+pub const LOGO_SIGILLUM_ATRIUM_PNG_BYTES: &[u8] =
+    include_bytes!("../../../assets/logos/sigillum_atrium_120.png");
+
+pub fn header_logo_svg() -> iced::widget::svg::Handle {
+    iced::widget::svg::Handle::from_memory(LOGO_SIGILLUM_MINI_SVG_BYTES)
+}
+
+pub fn atrium_logo_handle() -> iced::widget::image::Handle {
+    iced::widget::image::Handle::from_bytes(LOGO_SIGILLUM_ATRIUM_PNG_BYTES)
 }
 
 /// Police humaniste classique (Alde Manuce / grec polytonique & latin).

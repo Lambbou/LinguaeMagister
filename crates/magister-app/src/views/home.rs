@@ -7,8 +7,8 @@ use magister_core::WeeklyPlannerState;
 
 use crate::state::ActiveTab;
 use crate::theme::{
-    app_logo_handle, badge_style, btn_portal_card, btn_primary, card_style, surface_main, Palette,
-    SANS_REGULAR, SANS_SEMIBOLD, SERIF_BOLD,
+    atrium_logo_handle, badge_style, btn_portal_card, btn_primary, card_style, surface_main,
+    Palette, SANS_REGULAR, SANS_SEMIBOLD, SERIF_BOLD,
 };
 use crate::Message;
 
@@ -20,24 +20,24 @@ pub struct HomeViewProps<'a> {
     pub palette: Palette,
 }
 
-/// Vue portail `Atrium` : tableau de bord humaniste donnant accès aux 4 outils et au suivi hebdomadaire.
+/// Vue portail `Atrium` intégralement rédigée en latin humaniste.
 pub fn view_home<'a>(props: HomeViewProps<'a>) -> Element<'a, Message> {
     let p = props.palette;
     let completed_days = props.planner.completed_days_count();
     let planner_pct = props.planner.completion_percent();
 
     let hero = column![
-        image(app_logo_handle())
-            .width(Length::Fixed(84.0))
-            .height(Length::Fixed(84.0)),
-        text("Platforma Discendi Linguae Magister")
+        image(atrium_logo_handle())
+            .width(Length::Fixed(92.0))
+            .height(Length::Fixed(92.0)),
+        text("Atrium Studiorum — Linguae Magister")
             .font(SERIF_BOLD)
             .size(40)
             .color(p.accent)
             .shaping(text::Shaping::Advanced),
         text(
-            "Explorez les langues classiques et modernes avec la lecture interlinéaire, \
-             un programme hebdomadaire structuré et les jeux de répétition espacée Leitner."
+            "Lege auctores antiquos recentioresque cum glosis interlinearibus, \
+             dispone ordinem studiorum hebdomadalem, et exerce artem grammaticam."
         )
         .font(SANS_REGULAR)
         .size(16)
@@ -52,8 +52,8 @@ pub fn view_home<'a>(props: HomeViewProps<'a>) -> Element<'a, Message> {
         portal_card(
             "📖",
             "Lectio Litterarum",
-            "Lisez des textes anciens et modernes avec gloses interlinéaires zéro décalage. \
-             Importez vos fichiers ou générez des textes avec Gemini.",
+            "Lege textus classicos cum interpretatione interlineari immota. \
+             Importa fasciculos tuos vel genera novos textus.",
             format!("{} textus servati • Aperi Lectorem →", props.texts_count),
             ActiveTab::Reader,
             p,
@@ -61,9 +61,9 @@ pub fn view_home<'a>(props: HomeViewProps<'a>) -> Element<'a, Message> {
         portal_card(
             "📅",
             "Ordo Hebdomadalis",
-            "Organisez votre semaine d'étude : Latin et Grec ancien quotidiens, plus des jours dédiés \
-             à l'Allemand, l'Italien, le Grec moderne et aux révisions.",
-            format!("{planner_pct}% Completum ({completed_days}/7 dies) →"),
+            "Dispone septimanam studiorum tuorum : Lingua Latina et Graeca quotidie, \
+             cum diebus propriis ceteris linguis.",
+            format!("{planner_pct}% Perfectum ({completed_days}/7 dies) →"),
             ActiveTab::Planner,
             p,
         ),
@@ -75,10 +75,10 @@ pub fn view_home<'a>(props: HomeViewProps<'a>) -> Element<'a, Message> {
         portal_card(
             "🏛️",
             "Ludus Declinationum",
-            "Exercez les cas des noms et adjectifs par sessions Leitner de 10 questions \
-             (400 exercices : Latin, Grec ancien, Allemand, Grec moderne).",
+            "Exerce casus nominum et adiectivorum per decurias quaestionum \
+             (CCCC quaestiones in quattuor linguis).",
             format!(
-                "{} / 400 in Arca V • Incipe Sessionem →",
+                "{} / 400 in Arca V • Incipe Ludum →",
                 props.mastered_declensions
             ),
             ActiveTab::Declensions,
@@ -87,10 +87,10 @@ pub fn view_home<'a>(props: HomeViewProps<'a>) -> Element<'a, Message> {
         portal_card(
             "⚔️",
             "Ludus Conjugationum",
-            "Maîtrisez temps, modes et voix verbales par sessions Leitner de 10 questions \
-             (500 exercices répartis sur 5 langues).",
+            "Exerce tempora, modos et voces verborum per decurias quaestionum \
+             (D quaestiones in quinque linguis).",
             format!(
-                "{} / 500 in Arca V • Incipe Sessionem →",
+                "{} / 500 in Arca V • Incipe Ludum →",
                 props.mastered_conjugations
             ),
             ActiveTab::Conjugations,
@@ -103,14 +103,14 @@ pub fn view_home<'a>(props: HomeViewProps<'a>) -> Element<'a, Message> {
     let plan_banner = container(
         row![
             column![
-                text("Exemplum Hebdomadale (Plan Actuel)")
+                text("Exemplar Hebdomadale (Ordo Praesens)")
                     .font(SERIF_BOLD)
                     .size(21)
                     .color(p.accent)
                     .shaping(text::Shaping::Advanced),
                 text(
-                    "Quotidie : Latin 🏛️ & Grec ancien 📜   |   Lun/Jeu : Allemand 🇩🇪   |   \
-                     Mar/Ven : Italien 🇮🇹   |   Mer/Sam : Grec moderne 🇬🇷   |   Dim : Révisions 📚"
+                    "Quotidie : Lingua Latina & Graeca Antiqua   |   Lun/Iov : Germanica   |   \
+                     Mar/Ven : Italica   |   Mer/Sat : Graeca Moderna   |   Sol : Recognitio"
                 )
                 .font(SANS_REGULAR)
                 .size(13)
@@ -121,7 +121,7 @@ pub fn view_home<'a>(props: HomeViewProps<'a>) -> Element<'a, Message> {
             .width(Length::Fill),
             horizontal_space().width(Length::Fixed(16.0)),
             button(
-                text("Modifier le Plan")
+                text("Mutare Ordinem")
                     .font(SANS_SEMIBOLD)
                     .size(13)
                     .shaping(text::Shaping::Advanced),
@@ -167,13 +167,9 @@ fn portal_card<'a>(
     target_tab: ActiveTab,
     p: Palette,
 ) -> Element<'a, Message> {
-    let icon_badge = container(
-        text(icon)
-            .size(22)
-            .shaping(text::Shaping::Advanced),
-    )
-    .padding([8, 12])
-    .style(badge_style(p, true));
+    let icon_badge = container(text(icon).size(22).shaping(text::Shaping::Advanced))
+        .padding([8, 12])
+        .style(badge_style(p, true));
 
     let inner = column![
         icon_badge,

@@ -126,7 +126,7 @@ fn view_sidebar<'a>(
     };
 
     container(column![header, horizontal_rule(1), list_content])
-        .width(Length::Fixed(320.0))
+        .width(Length::Fixed(340.0))
         .height(Length::Fill)
         .style(surface_sidebar(p))
         .into()
@@ -147,9 +147,9 @@ fn view_sidebar_card<'a>(
     .padding([3, 7])
     .style(badge_style(p, false));
 
-    let mut badges_row = row![lang_badge].spacing(6).align_y(Alignment::Center);
+    let mut badges: Vec<Element<'a, Message>> = vec![lang_badge.into()];
     if item.has_interlinear {
-        badges_row = badges_row.push(
+        badges.push(
             container(
                 text("INTERLINEARIA")
                     .font(SANS_SEMIBOLD)
@@ -157,32 +157,46 @@ fn view_sidebar_card<'a>(
                     .shaping(text::Shaping::Advanced),
             )
             .padding([3, 7])
-            .style(badge_style(p, true)),
+            .style(badge_style(p, true))
+            .into(),
         );
     }
 
-    let edit_btn = button(text("✎").size(13).shaping(text::Shaping::Advanced))
-        .on_press_maybe((!is_busy).then(|| Message::OpenEditModal(item.id.clone())))
-        .style(btn_secondary(p))
-        .padding([3, 8]);
+    let edit_btn = button(
+        text("✎")
+            .size(13)
+            .shaping(text::Shaping::Advanced),
+    )
+    .on_press_maybe((!is_busy).then(|| Message::OpenEditModal(item.id.clone())))
+    .style(btn_secondary(p))
+    .padding([2, 7]);
 
-    let del_btn = button(text("✕").size(13).shaping(text::Shaping::Advanced))
-        .on_press_maybe(
-            (!is_busy).then(|| Message::OpenDeleteConfirm(item.id.clone(), item.title.clone())),
-        )
-        .style(btn_danger(p))
-        .padding([3, 8]);
+    let del_btn = button(
+        text("×")
+            .font(SANS_SEMIBOLD)
+            .size(15)
+            .shaping(text::Shaping::Advanced),
+    )
+    .on_press_maybe(
+        (!is_busy).then(|| Message::OpenDeleteConfirm(item.id.clone(), item.title.clone())),
+    )
+    .style(btn_danger(p))
+    .padding([1, 7]);
 
-    let meta_row = row![badges_row, horizontal_space(), edit_btn, del_btn]
-        .spacing(5)
-        .align_y(Alignment::Center);
-
-    let card_inner = column![
+    let top_row = row![
         text(&item.title)
             .font(SERIF_BOLD)
             .size(16)
             .color(p.text_main)
+            .width(Length::Fill)
             .shaping(text::Shaping::Advanced),
+        row![edit_btn, del_btn].spacing(4).align_y(Alignment::Center),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Start);
+
+    let card_inner = column![
+        top_row,
         text(format!(
             "{} • {} verba",
             if item.author.trim().is_empty() {
@@ -197,7 +211,7 @@ fn view_sidebar_card<'a>(
         .color(p.text_muted)
         .shaping(text::Shaping::Advanced),
         vertical_space().height(4),
-        meta_row,
+        row(badges).spacing(6).wrap(),
     ]
     .spacing(3)
     .width(Length::Fill);
