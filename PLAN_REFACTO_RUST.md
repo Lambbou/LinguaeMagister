@@ -97,9 +97,9 @@ LinguaeMagister/
 - [x] Thème humaniste parchemin (`#FCFAF2`) / encre (`#2B251F`) / sanguine (`#AE4330`) + bascule instantanée mode sombre cuivre (`Lux / Nox`).
 - [x] Navigation globale en latin, `Index Textuum` latéral, lecteur complet (+ zoom typographique `A-`/`A+`, *Generare sequentia*, *Addere Interlinearia*) et les 5 modales (*Importare*, *Generare*, *Emendare*, *Fondere*, *Delere*).
 
-### Phase 4 — Portail, Planificateur & Jeux Leitner (`magister-app`)
-- [ ] Vue *Atrium* et vue *Ordo Hebdomadalis* connectées à `DualStorage`.
-- [ ] Arènes QCM *Ludus Declinationum* (400 questions) et *Ludus Conjugationum* (500 questions) connectées au moteur Leitner persisté.
+### Phase 4 — Portail, Planificateur & Jeux Leitner (`magister-app`) *(Terminée)*
+- [x] Vue *Atrium* (portail d'accueil avec compteurs dynamiques de textes, progression hebdomadaire et maîtrise Leitner `Arca V`) et vue *Ordo Hebdomadalis* (grille des 7 jours, bascule *Fait / À faire* et notes personnalisables persistées dans `DualStorage`).
+- [x] Arènes QCM *Ludus Declinationum* (400 questions : `lat`, `grc`, `deu`, `ell`) et *Ludus Conjugationum* (500 questions : `lat`, `grc`, `deu`, `ita`, `ell`) avec indices grammaticaux commutables, explications détaillées, écran *Finis Sessionis!* et persistance automatique des 5 boîtes Leitner.
 
 ### Phase 5 — Nettoyage Legacy, Documentation & Release `v0.2.0`
 - [ ] Suppression des anciens fichiers Next.js/TypeScript (`src/`, `package.json`, `next.config.mjs`, `tsconfig.json`, `scratch/`).

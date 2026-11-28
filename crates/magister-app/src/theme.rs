@@ -76,6 +76,8 @@ impl ThemeMode {
                 text_on_accent: Color::WHITE,
                 danger: Color::from_rgb8(0xAD, 0x32, 0x2C),
                 danger_bg: Color::from_rgb8(0xFC, 0xEC, 0xEB),
+                success: Color::from_rgb8(0x2E, 0x7D, 0x32),
+                success_bg: Color::from_rgb8(0xE8, 0xF5, 0xE9),
                 backdrop: Color::from_rgba(0.09, 0.09, 0.08, 0.68),
             },
             Self::CopperDark => Palette {
@@ -91,8 +93,10 @@ impl ThemeMode {
                 accent_hover: Color::from_rgb8(0xCF, 0x52, 0x40),
                 accent_light: Color::from_rgb8(0x32, 0x2B, 0x24),
                 text_on_accent: Color::WHITE,
-                danger: Color::from_rgb8(0xE5, 0x73, 0x73),
+                danger: Color::from_rgb8(0xEF, 0x53, 0x50),
                 danger_bg: Color::from_rgb8(0x3B, 0x20, 0x20),
+                success: Color::from_rgb8(0x66, 0xBB, 0x6A),
+                success_bg: Color::from_rgb8(0x1E, 0x33, 0x22),
                 backdrop: Color::from_rgba(0.03, 0.03, 0.03, 0.78),
             },
         }
@@ -116,6 +120,8 @@ pub struct Palette {
     pub text_on_accent: Color,
     pub danger: Color,
     pub danger_bg: Color,
+    pub success: Color,
+    pub success_bg: Color,
     pub backdrop: Color,
 }
 
@@ -325,6 +331,140 @@ pub fn input_style(p: Palette) -> impl Fn(&Theme, text_input::Status) -> text_in
             placeholder: p.text_muted,
             value: p.text_main,
             selection: p.bg_hover,
+        }
+    }
+}
+
+/// Style de carte cliquable du portail *Atrium*.
+pub fn btn_portal_card(p: Palette) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| {
+        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        button::Style {
+            background: Some(Background::Color(if hovered {
+                p.accent_light
+            } else {
+                p.bg_card
+            })),
+            text_color: p.text_main,
+            border: Border {
+                color: if hovered { p.accent } else { p.border },
+                width: if hovered { 1.5 } else { 1.0 },
+                radius: 12.0.into(),
+            },
+            shadow: Shadow {
+                color: Color::from_rgba(0.0, 0.0, 0.0, if hovered { 0.10 } else { 0.05 }),
+                offset: Vector::new(0.0, if hovered { 4.0 } else { 2.0 }),
+                blur_radius: if hovered { 12.0 } else { 6.0 },
+            },
+        }
+    }
+}
+
+/// Style de carte journalière dans l'*Ordo Hebdomadalis*.
+pub fn planner_day_card_style(p: Palette, completed: bool) -> impl Fn(&Theme) -> container::Style {
+    move |_| container::Style {
+        background: Some(Background::Color(if completed {
+            p.success_bg
+        } else {
+            p.bg_card
+        })),
+        text_color: Some(p.text_main),
+        border: Border {
+            color: if completed { p.success } else { p.border },
+            width: if completed { 1.5 } else { 1.0 },
+            radius: 10.0.into(),
+        },
+        shadow: Shadow {
+            color: Color::from_rgba(0.0, 0.0, 0.0, 0.04),
+            offset: Vector::new(0.0, 2.0),
+            blur_radius: 6.0,
+        },
+    }
+}
+
+/// État visuel d'un bouton de réponse QCM dans les jeux Leitner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QcmOptionState {
+    Interactive,
+    Correct,
+    Incorrect,
+    NeutralDisabled,
+}
+
+pub fn btn_qcm_option(
+    p: Palette,
+    state: QcmOptionState,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| match state {
+        QcmOptionState::Interactive => {
+            let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+            button::Style {
+                background: Some(Background::Color(if hovered {
+                    p.accent_light
+                } else {
+                    p.bg_main
+                })),
+                text_color: if hovered { p.accent } else { p.text_main },
+                border: Border {
+                    color: if hovered { p.accent } else { p.border },
+                    width: 2.0,
+                    radius: 8.0.into(),
+                },
+                shadow: Shadow::default(),
+            }
+        }
+        QcmOptionState::Correct => button::Style {
+            background: Some(Background::Color(p.success_bg)),
+            text_color: p.success,
+            border: Border {
+                color: p.success,
+                width: 2.0,
+                radius: 8.0.into(),
+            },
+            shadow: Shadow::default(),
+        },
+        QcmOptionState::Incorrect => button::Style {
+            background: Some(Background::Color(p.danger_bg)),
+            text_color: p.danger,
+            border: Border {
+                color: p.danger,
+                width: 2.0,
+                radius: 8.0.into(),
+            },
+            shadow: Shadow::default(),
+        },
+        QcmOptionState::NeutralDisabled => button::Style {
+            background: Some(Background::Color(p.bg_main)),
+            text_color: p.text_muted,
+            border: Border {
+                color: p.border,
+                width: 1.0,
+                radius: 8.0.into(),
+            },
+            shadow: Shadow::default(),
+        },
+    }
+}
+
+/// Style de badge pour les 5 boîtes Leitner (`B1`..`B5`).
+pub fn leitner_box_badge(p: Palette, box_num: u8) -> impl Fn(&Theme) -> container::Style {
+    move |_| {
+        let (fg, border_col) = match box_num {
+            1 => (p.danger, p.danger),
+            2 => (Color::from_rgb8(0xE6, 0x51, 0x00), Color::from_rgb8(0xEF, 0x6C, 0x00)),
+            3 => (Color::from_rgb8(0xC7, 0x91, 0x00), Color::from_rgb8(0xF5, 0x7F, 0x17)),
+            4 => (p.success, p.success),
+            _ => (Color::from_rgb8(0x00, 0x79, 0x6B), Color::from_rgb8(0x00, 0x89, 0x7B)),
+        };
+        container::Style {
+            background: Some(Background::Color(p.bg_main)),
+            text_color: Some(fg),
+            border: Border {
+                color: border_col,
+                width: 1.0,
+                radius: 5.0.into(),
+            },
+            ..container::Style::default()
         }
     }
 }
