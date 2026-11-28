@@ -1,5 +1,5 @@
 use iced::widget::{
-    button, column, container, horizontal_space, row, scrollable, text, vertical_space,
+    button, column, container, horizontal_space, image, row, scrollable, text, vertical_space,
 };
 use iced::{Alignment, Element, Length};
 
@@ -7,8 +7,8 @@ use magister_core::WeeklyPlannerState;
 
 use crate::state::ActiveTab;
 use crate::theme::{
-    badge_style, btn_portal_card, btn_primary, card_style, surface_main, Palette, SANS_REGULAR,
-    SANS_SEMIBOLD, SERIF_BOLD,
+    app_logo_handle, badge_style, btn_portal_card, btn_primary, card_style, surface_main, Palette,
+    SANS_REGULAR, SANS_SEMIBOLD, SERIF_BOLD,
 };
 use crate::Message;
 
@@ -27,6 +27,9 @@ pub fn view_home<'a>(props: HomeViewProps<'a>) -> Element<'a, Message> {
     let planner_pct = props.planner.completion_percent();
 
     let hero = column![
+        image(app_logo_handle())
+            .width(Length::Fixed(84.0))
+            .height(Length::Fixed(84.0)),
         text("Platforma Discendi Linguae Magister")
             .font(SERIF_BOLD)
             .size(40)

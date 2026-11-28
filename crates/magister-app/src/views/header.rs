@@ -1,9 +1,10 @@
-use iced::widget::{button, container, horizontal_space, row, text};
+use iced::widget::{button, container, horizontal_space, image, row, text};
 use iced::{Alignment, Element, Length};
 
 use crate::state::ActiveTab;
 use crate::theme::{
-    btn_nav_tab, btn_secondary, surface_sidebar, Palette, ThemeMode, SANS_SEMIBOLD, SERIF_BOLD,
+    app_logo_handle, btn_nav_tab, btn_secondary, surface_sidebar, Palette, ThemeMode,
+    SANS_SEMIBOLD, SERIF_BOLD,
 };
 use crate::Message;
 
@@ -14,15 +15,22 @@ pub fn view_global_header<'a>(
     palette: Palette,
 ) -> Element<'a, Message> {
     let brand = button(
-        text("Linguae Magister")
-            .font(SERIF_BOLD)
-            .size(21)
-            .color(palette.accent)
-            .shaping(text::Shaping::Advanced),
+        row![
+            image(app_logo_handle())
+                .width(Length::Fixed(32.0))
+                .height(Length::Fixed(32.0)),
+            text("Linguae Magister")
+                .font(SERIF_BOLD)
+                .size(21)
+                .color(palette.accent)
+                .shaping(text::Shaping::Advanced),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center),
     )
     .on_press(Message::SwitchTab(ActiveTab::Home))
     .style(btn_nav_tab(palette, false))
-    .padding([6, 10]);
+    .padding([4, 10]);
 
     let tabs = row![
         nav_tab_button("Atrium", ActiveTab::Home, active_tab, palette),
