@@ -1,0 +1,959 @@
+mod state;
+mod theme;
+mod views;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use iced::widget::{column, stack, text_editor};
+use iced::{Element, Length, Size, Task, Theme};
+
+use magister_core::gemini::{resolve_gemini_api_key, GeminiClient, GenerateTextRequest};
+use magister_core::text_ops::{create_document_from_raw, merge_documents};
+use magister_core::{DualStorage, StorageBackend, TextDocument, TextSummary};
+
+use crate::state::{ActiveModal, ActiveTab, ImportMode, LanguageChoice};
+use crate::theme::{
+    ThemeMode, FONT_CARDO_BOLD_BYTES, FONT_CARDO_ITALIC_BYTES, FONT_CARDO_REGULAR_BYTES,
+    FONT_OUTFIT_BYTES, SANS_REGULAR,
+};
+use crate::views::header::view_global_header;
+use crate::views::modals::{view_active_modal, ModalViewProps};
+use crate::views::placeholder::view_phase4_placeholder;
+use crate::views::reader::{view_reader, ReaderViewProps};
+
+fn main() -> iced::Result {
+    iced::application(
+        "Linguae Magister — Lectio Litterarum",
+        MagisterApp::update,
+        MagisterApp::view,
+    )
+    .theme(MagisterApp::theme)
+    .font(FONT_CARDO_REGULAR_BYTES)
+    .font(FONT_CARDO_BOLD_BYTES)
+    .font(FONT_CARDO_ITALIC_BYTES)
+    .font(FONT_OUTFIT_BYTES)
+    .default_font(SANS_REGULAR)
+    .window_size(Size::new(1360.0, 860.0))
+    .run_with(MagisterApp::boot)
+}
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    // Navigation & apparence
+    SwitchTab(ActiveTab),
+    ToggleTheme,
+    ToggleInterlinear,
+    AdjustFontSize(f32),
+    DismissError,
+
+    // Bibliothèque & lecture
+    SelectText(String),
+    TextsReloaded(Result<(Vec<TextSummary>, Option<TextDocument>), String>),
+
+    // Gestion des modales
+    CloseModal,
+    OpenImportModal,
+    OpenGenerateModal,
+    OpenEditModal(String),
+    OpenMergeModal,
+    OpenDeleteConfirm(String, String),
+
+    // Formulaire Importare Textum
+    SetImportMode(ImportMode),
+    ImportTitleChanged(String),
+    ImportAuthorChanged(String),
+    ImportSourceLangChanged(LanguageChoice),
+    ImportTargetLangChanged(LanguageChoice),
+    ImportRawEditorAction(text_editor::Action),
+    PickImportJsonFile,
+    ImportJsonFilePicked(Option<PathBuf>),
+    SubmitImport,
+
+    // Formulaire Generare Novum (Gemini)
+    GeneratePromptEditorAction(text_editor::Action),
+    GenerateSourceLangChanged(LanguageChoice),
+    GenerateTargetLangChanged(LanguageChoice),
+    GenerateWithInterlinearToggled(bool),
+    GenerateApiKeyChanged(String),
+    SubmitGenerate,
+
+    // Actions IA sur le texte courant
+    RequestGlossCurrentText,
+    RequestContinueCurrentText,
+    AiDocumentCompleted(Result<TextDocument, String>),
+
+    // Formulaire Emendare Textum
+    EditTitleChanged(String),
+    EditAuthorChanged(String),
+    SubmitEditMeta,
+
+    // Formulaire Fondere Textus
+    ToggleMergeSelection(String, bool),
+    MoveMergeItemUp(usize),
+    MoveMergeItemDown(usize),
+    MergeUseFirstMetaToggled(bool),
+    MergeTitleChanged(String),
+    MergeAuthorChanged(String),
+    SubmitMerge,
+
+    // Suppression
+    ConfirmDeleteText,
+}
+
+pub struct MagisterApp {
+    storage: Arc<DualStorage>,
+    workspace_dir: PathBuf,
+    active_tab: ActiveTab,
+    theme_mode: ThemeMode,
+
+    texts: Vec<TextSummary>,
+    selected_text: Option<TextDocument>,
+    show_interlinear: bool,
+    reading_font_size: f32,
+
+    modal: ActiveModal,
+    raw_import_editor: text_editor::Content,
+    generate_prompt_editor: text_editor::Content,
+
+    is_busy: bool,
+    busy_label: Option<String>,
+    status_error: Option<String>,
+    session_api_key: Option<String>,
+}
+
+/// Détecte intelligemment le répertoire racine contenant les données (`database.db`, `data/`, `.env.local`),
+/// que l'exécutable soit lancé via `cargo run`, depuis un sous-dossier ou par double-clic sur `target/release/linguae-magister.exe`.
+fn resolve_workspace_dir() -> PathBuf {
+    let has_markers = |dir: &std::path::Path| {
+        dir.join("database.db").exists()
+            || dir.join("De_Oratore_1.json").exists()
+            || dir.join("data").join("texts").exists()
+    };
+
+    if let Ok(cwd) = std::env::current_dir() {
+        if has_markers(&cwd) {
+            return cwd;
+        }
+        for ancestor in cwd.ancestors().skip(1) {
+            if has_markers(ancestor) {
+                return ancestor.to_path_buf();
+            }
+        }
+    }
+
+    if let Ok(exe) = std::env::current_exe() {
+        for ancestor in exe.ancestors().skip(1) {
+            if has_markers(ancestor) {
+                return ancestor.to_path_buf();
+            }
+        }
+    }
+
+    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+}
+
+impl MagisterApp {
+    fn boot() -> (Self, Task<Message>) {
+        Self::boot_in_dir(resolve_workspace_dir())
+    }
+
+    fn boot_in_dir(workspace_dir: PathBuf) -> (Self, Task<Message>) {
+        let db_path = workspace_dir.join("database.db");
+        let data_dir = workspace_dir.join("data");
+        let seed_path = workspace_dir.join("De_Oratore_1.json");
+
+        let storage = Arc::new(
+            DualStorage::open(&db_path, &data_dir).expect("initialisation de DualStorage"),
+        );
+        let _ = storage.bootstrap(Some(&seed_path), Some(&data_dir));
+
+        let texts = storage.list_texts().unwrap_or_default();
+        let selected_text = texts
+            .first()
+            .and_then(|first| storage.get_text(&first.id).ok().flatten());
+
+        let app = Self {
+            storage,
+            workspace_dir,
+            active_tab: ActiveTab::Reader,
+            theme_mode: ThemeMode::ParchmentLight,
+            texts,
+            selected_text,
+            show_interlinear: true,
+            reading_font_size: 22.0,
+            modal: ActiveModal::None,
+            raw_import_editor: text_editor::Content::new(),
+            generate_prompt_editor: text_editor::Content::new(),
+            is_busy: false,
+            busy_label: None,
+            status_error: None,
+            session_api_key: None,
+        };
+
+        (app, Task::none())
+    }
+
+    fn theme(&self) -> Theme {
+        self.theme_mode.iced_theme()
+    }
+
+    fn has_configured_api_key(&self) -> bool {
+        self.session_api_key
+            .as_deref()
+            .is_some_and(|k| !k.trim().is_empty())
+            || resolve_gemini_api_key(Some(&self.workspace_dir)).is_some()
+    }
+
+    fn build_gemini_client(&self) -> Result<GeminiClient, String> {
+        if let Some(override_key) = self
+            .session_api_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|k| !k.is_empty())
+        {
+            GeminiClient::with_api_key(override_key).map_err(|e| e.to_string())
+        } else {
+            GeminiClient::from_env_or_dir(Some(&self.workspace_dir)).map_err(|e| e.to_string())
+        }
+    }
+
+    fn reload_library_selecting(&mut self, select_id: Option<&str>) {
+        match self.storage.list_texts() {
+            Ok(list) => {
+                self.texts = list;
+                let target_id = select_id
+                    .map(ToOwned::to_owned)
+                    .or_else(|| self.selected_text.as_ref().map(|d| d.id.clone()))
+                    .or_else(|| self.texts.first().map(|t| t.id.clone()));
+
+                self.selected_text = target_id
+                    .and_then(|id| self.storage.get_text(&id).ok().flatten());
+            }
+            Err(e) => {
+                self.status_error = Some(e.to_string());
+            }
+        }
+    }
+
+    fn update(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::SwitchTab(tab) => {
+                self.active_tab = tab;
+                Task::none()
+            }
+            Message::ToggleTheme => {
+                self.theme_mode = self.theme_mode.toggle();
+                Task::none()
+            }
+            Message::ToggleInterlinear => {
+                self.show_interlinear = !self.show_interlinear;
+                Task::none()
+            }
+            Message::AdjustFontSize(delta) => {
+                self.reading_font_size = (self.reading_font_size + delta).clamp(16.0, 36.0);
+                Task::none()
+            }
+            Message::DismissError => {
+                self.status_error = None;
+                Task::none()
+            }
+            Message::SelectText(id) => {
+                match self.storage.get_text(&id) {
+                    Ok(Some(doc)) => {
+                        self.selected_text = Some(doc);
+                        self.status_error = None;
+                    }
+                    Ok(None) => {
+                        self.status_error = Some(format!("Textus non inventus est ({id})"));
+                    }
+                    Err(e) => {
+                        self.status_error = Some(e.to_string());
+                    }
+                }
+                Task::none()
+            }
+            Message::TextsReloaded(res) => {
+                self.is_busy = false;
+                self.busy_label = None;
+                match res {
+                    Ok((list, maybe_doc)) => {
+                        self.texts = list;
+                        if maybe_doc.is_some() {
+                            self.selected_text = maybe_doc;
+                        }
+                    }
+                    Err(err) => {
+                        self.status_error = Some(err);
+                    }
+                }
+                Task::none()
+            }
+            Message::CloseModal => {
+                self.modal = ActiveModal::None;
+                Task::none()
+            }
+            Message::OpenImportModal => {
+                let sources = LanguageChoice::sources();
+                let targets = LanguageChoice::targets();
+                self.raw_import_editor = text_editor::Content::new();
+                self.modal = ActiveModal::Import {
+                    mode: ImportMode::RawText,
+                    title: String::new(),
+                    author: String::new(),
+                    source_lang: LanguageChoice::find_or_default(&sources, "grc"),
+                    target_lang: LanguageChoice::find_or_default(&targets, "lat"),
+                    selected_json_path: None,
+                    error: None,
+                };
+                Task::none()
+            }
+            Message::OpenGenerateModal => {
+                let sources = LanguageChoice::sources();
+                let targets = LanguageChoice::targets();
+                self.generate_prompt_editor = text_editor::Content::new();
+                self.modal = ActiveModal::Generate {
+                    source_lang: LanguageChoice::find_or_default(&sources, "grc"),
+                    target_lang: LanguageChoice::find_or_default(&targets, "lat"),
+                    with_interlinear: true,
+                    api_key_override: self.session_api_key.clone().unwrap_or_default(),
+                    error: None,
+                };
+                Task::none()
+            }
+            Message::OpenEditModal(id) => {
+                if let Some(summary) = self.texts.iter().find(|t| t.id == id) {
+                    self.modal = ActiveModal::EditMeta {
+                        text_id: id,
+                        title: summary.title.clone(),
+                        author: summary.author.clone(),
+                    };
+                }
+                Task::none()
+            }
+            Message::OpenMergeModal => {
+                self.modal = ActiveModal::Merge {
+                    selected_ids: Vec::new(),
+                    use_first_meta: true,
+                    custom_title: String::new(),
+                    custom_author: String::new(),
+                    error: None,
+                };
+                Task::none()
+            }
+            Message::OpenDeleteConfirm(text_id, title) => {
+                self.modal = ActiveModal::ConfirmDelete { text_id, title };
+                Task::none()
+            }
+
+            // --- Import Modal Handlers ---
+            Message::SetImportMode(new_mode) => {
+                if let ActiveModal::Import { mode, error, .. } = &mut self.modal {
+                    *mode = new_mode;
+                    *error = None;
+                }
+                Task::none()
+            }
+            Message::ImportTitleChanged(val) => {
+                if let ActiveModal::Import { title, .. } = &mut self.modal {
+                    *title = val;
+                }
+                Task::none()
+            }
+            Message::ImportAuthorChanged(val) => {
+                if let ActiveModal::Import { author, .. } = &mut self.modal {
+                    *author = val;
+                }
+                Task::none()
+            }
+            Message::ImportSourceLangChanged(choice) => {
+                if let ActiveModal::Import { source_lang, .. } = &mut self.modal {
+                    *source_lang = choice;
+                }
+                Task::none()
+            }
+            Message::ImportTargetLangChanged(choice) => {
+                if let ActiveModal::Import { target_lang, .. } = &mut self.modal {
+                    *target_lang = choice;
+                }
+                Task::none()
+            }
+            Message::ImportRawEditorAction(action) => {
+                self.raw_import_editor.perform(action);
+                Task::none()
+            }
+            Message::PickImportJsonFile => Task::perform(
+                async {
+                    rfd::AsyncFileDialog::new()
+                        .add_filter("Linguae Magister JSON", &["json"])
+                        .pick_file()
+                        .await
+                        .map(|handle| handle.path().to_path_buf())
+                },
+                Message::ImportJsonFilePicked,
+            ),
+            Message::ImportJsonFilePicked(maybe_path) => {
+                if let ActiveModal::Import {
+                    selected_json_path,
+                    error,
+                    ..
+                } = &mut self.modal
+                {
+                    if let Some(p) = maybe_path {
+                        *selected_json_path = Some(p);
+                        *error = None;
+                    }
+                }
+                Task::none()
+            }
+            Message::SubmitImport => {
+                let ActiveModal::Import {
+                    mode,
+                    title,
+                    author,
+                    source_lang,
+                    target_lang,
+                    selected_json_path,
+                    error,
+                } = &mut self.modal
+                else {
+                    return Task::none();
+                };
+
+                match *mode {
+                    ImportMode::RawText => {
+                        let raw_text = self.raw_import_editor.text();
+                        if title.trim().is_empty() || raw_text.trim().is_empty() {
+                            *error = Some(
+                                "Titulus et contenta textus complenda sunt.".to_string(),
+                            );
+                            return Task::none();
+                        }
+                        match create_document_from_raw(
+                            title.trim(),
+                            author.trim(),
+                            source_lang.code,
+                            target_lang.code,
+                            &raw_text,
+                        ) {
+                            Ok(doc) => {
+                                if let Err(e) = self.storage.save_text(&doc) {
+                                    *error = Some(e.to_string());
+                                } else {
+                                    let new_id = doc.id.clone();
+                                    self.modal = ActiveModal::None;
+                                    self.reload_library_selecting(Some(&new_id));
+                                }
+                            }
+                            Err(e) => *error = Some(e.to_string()),
+                        }
+                    }
+                    ImportMode::JsonFile => {
+                        let Some(path) = selected_json_path.clone() else {
+                            *error = Some("Fasciculus JSON deligendus est.".to_string());
+                            return Task::none();
+                        };
+                        match std::fs::read_to_string(&path)
+                            .map_err(|e| e.to_string())
+                            .and_then(|raw| {
+                                serde_json::from_str::<TextDocument>(&raw)
+                                    .map_err(|e| format!("Tabula JSON invalida : {e}"))
+                            }) {
+                            Ok(mut doc) => {
+                                let stem = path.file_stem().and_then(|s| s.to_str());
+                                doc.normalize(stem);
+                                if doc.content.is_empty() {
+                                    *error =
+                                        Some("Tabula JSON invalida : deest 'content'.".to_string());
+                                    return Task::none();
+                                }
+                                if let Err(e) = self.storage.save_text(&doc) {
+                                    *error = Some(e.to_string());
+                                } else {
+                                    let new_id = doc.id.clone();
+                                    self.modal = ActiveModal::None;
+                                    self.reload_library_selecting(Some(&new_id));
+                                }
+                            }
+                            Err(msg) => *error = Some(msg),
+                        }
+                    }
+                }
+                Task::none()
+            }
+
+            // --- Generate Modal & AI Handlers ---
+            Message::GeneratePromptEditorAction(action) => {
+                self.generate_prompt_editor.perform(action);
+                Task::none()
+            }
+            Message::GenerateSourceLangChanged(c) => {
+                if let ActiveModal::Generate { source_lang, .. } = &mut self.modal {
+                    *source_lang = c;
+                }
+                Task::none()
+            }
+            Message::GenerateTargetLangChanged(c) => {
+                if let ActiveModal::Generate { target_lang, .. } = &mut self.modal {
+                    *target_lang = c;
+                }
+                Task::none()
+            }
+            Message::GenerateWithInterlinearToggled(val) => {
+                if let ActiveModal::Generate {
+                    with_interlinear, ..
+                } = &mut self.modal
+                {
+                    *with_interlinear = val;
+                }
+                Task::none()
+            }
+            Message::GenerateApiKeyChanged(val) => {
+                if let ActiveModal::Generate {
+                    api_key_override, ..
+                } = &mut self.modal
+                {
+                    *api_key_override = val.clone();
+                }
+                if !val.trim().is_empty() {
+                    self.session_api_key = Some(val);
+                }
+                Task::none()
+            }
+            Message::SubmitGenerate => {
+                let prompt_text = self.generate_prompt_editor.text();
+                let (src_code, tgt_code, with_inter) = match &mut self.modal {
+                    ActiveModal::Generate {
+                        source_lang,
+                        target_lang,
+                        with_interlinear,
+                        error,
+                        ..
+                    } => {
+                        if prompt_text.trim().is_empty() {
+                            *error = Some("Argumentum textus desiderati deest.".to_string());
+                            return Task::none();
+                        }
+                        (source_lang.code, target_lang.code, *with_interlinear)
+                    }
+                    _ => return Task::none(),
+                };
+
+                let client = match self.build_gemini_client() {
+                    Ok(c) => c,
+                    Err(err_msg) => {
+                        if let ActiveModal::Generate { error, .. } = &mut self.modal {
+                            *error = Some(err_msg);
+                        }
+                        return Task::none();
+                    }
+                };
+
+                self.is_busy = true;
+                self.busy_label = Some("Generatio textus in cursu...".to_string());
+                let storage = Arc::clone(&self.storage);
+                let req = GenerateTextRequest {
+                    prompt: prompt_text,
+                    source_language: src_code.to_string(),
+                    target_language: tgt_code.to_string(),
+                    with_interlinear: with_inter,
+                };
+
+                Task::perform(
+                    async move {
+                        let doc = client
+                            .generate_text(&req)
+                            .await
+                            .map_err(|e| e.to_string())?;
+                        storage.save_text(&doc).map_err(|e| e.to_string())?;
+                        Ok(doc)
+                    },
+                    Message::AiDocumentCompleted,
+                )
+            }
+            Message::RequestGlossCurrentText => {
+                let Some(current_doc) = self.selected_text.clone() else {
+                    return Task::none();
+                };
+                let client = match self.build_gemini_client() {
+                    Ok(c) => c,
+                    Err(err_msg) => {
+                        self.status_error = Some(err_msg);
+                        return Task::none();
+                    }
+                };
+
+                self.is_busy = true;
+                self.busy_label = Some("Glossarium agit...".to_string());
+                let storage = Arc::clone(&self.storage);
+
+                Task::perform(
+                    async move {
+                        let glossed = client
+                            .generate_glosses_for_document(&current_doc, None)
+                            .await
+                            .map_err(|e| e.to_string())?;
+                        storage.save_text(&glossed).map_err(|e| e.to_string())?;
+                        Ok(glossed)
+                    },
+                    Message::AiDocumentCompleted,
+                )
+            }
+            Message::RequestContinueCurrentText => {
+                let Some(current_doc) = self.selected_text.clone() else {
+                    return Task::none();
+                };
+                let client = match self.build_gemini_client() {
+                    Ok(c) => c,
+                    Err(err_msg) => {
+                        self.status_error = Some(err_msg);
+                        return Task::none();
+                    }
+                };
+
+                self.is_busy = true;
+                self.busy_label = Some("Sequentia generantur...".to_string());
+                let storage = Arc::clone(&self.storage);
+
+                Task::perform(
+                    async move {
+                        let continued = client
+                            .continue_text(&current_doc)
+                            .await
+                            .map_err(|e| e.to_string())?;
+                        storage.save_text(&continued).map_err(|e| e.to_string())?;
+                        Ok(continued)
+                    },
+                    Message::AiDocumentCompleted,
+                )
+            }
+            Message::AiDocumentCompleted(res) => {
+                self.is_busy = false;
+                self.busy_label = None;
+                match res {
+                    Ok(doc) => {
+                        let id = doc.id.clone();
+                        self.modal = ActiveModal::None;
+                        self.status_error = None;
+                        self.reload_library_selecting(Some(&id));
+                    }
+                    Err(err) => {
+                        if let ActiveModal::Generate { error, .. } = &mut self.modal {
+                            *error = Some(err);
+                        } else {
+                            self.status_error = Some(err);
+                        }
+                    }
+                }
+                Task::none()
+            }
+
+            // --- Edit Meta Handlers ---
+            Message::EditTitleChanged(val) => {
+                if let ActiveModal::EditMeta { title, .. } = &mut self.modal {
+                    *title = val;
+                }
+                Task::none()
+            }
+            Message::EditAuthorChanged(val) => {
+                if let ActiveModal::EditMeta { author, .. } = &mut self.modal {
+                    *author = val;
+                }
+                Task::none()
+            }
+            Message::SubmitEditMeta => {
+                if let ActiveModal::EditMeta {
+                    text_id,
+                    title,
+                    author,
+                } = &self.modal
+                {
+                    if title.trim().is_empty() {
+                        return Task::none();
+                    }
+                    let id = text_id.clone();
+                    match self
+                        .storage
+                        .update_text_meta(&id, Some(title), Some(author))
+                    {
+                        Ok(_) => {
+                            self.modal = ActiveModal::None;
+                            self.reload_library_selecting(Some(&id));
+                        }
+                        Err(e) => self.status_error = Some(e.to_string()),
+                    }
+                }
+                Task::none()
+            }
+
+            // --- Merge Handlers ---
+            Message::ToggleMergeSelection(id, checked) => {
+                if let ActiveModal::Merge { selected_ids, .. } = &mut self.modal {
+                    if checked {
+                        if !selected_ids.contains(&id) {
+                            selected_ids.push(id);
+                        }
+                    } else {
+                        selected_ids.retain(|x| x != &id);
+                    }
+                }
+                Task::none()
+            }
+            Message::MoveMergeItemUp(idx) => {
+                if let ActiveModal::Merge { selected_ids, .. } = &mut self.modal {
+                    if idx > 0 && idx < selected_ids.len() {
+                        selected_ids.swap(idx, idx - 1);
+                    }
+                }
+                Task::none()
+            }
+            Message::MoveMergeItemDown(idx) => {
+                if let ActiveModal::Merge { selected_ids, .. } = &mut self.modal {
+                    if idx + 1 < selected_ids.len() {
+                        selected_ids.swap(idx, idx + 1);
+                    }
+                }
+                Task::none()
+            }
+            Message::MergeUseFirstMetaToggled(val) => {
+                if let ActiveModal::Merge { use_first_meta, .. } = &mut self.modal {
+                    *use_first_meta = val;
+                }
+                Task::none()
+            }
+            Message::MergeTitleChanged(val) => {
+                if let ActiveModal::Merge { custom_title, .. } = &mut self.modal {
+                    *custom_title = val;
+                }
+                Task::none()
+            }
+            Message::MergeAuthorChanged(val) => {
+                if let ActiveModal::Merge { custom_author, .. } = &mut self.modal {
+                    *custom_author = val;
+                }
+                Task::none()
+            }
+            Message::SubmitMerge => {
+                let (ids, use_first, title_opt, author_opt) = match &self.modal {
+                    ActiveModal::Merge {
+                        selected_ids,
+                        use_first_meta,
+                        custom_title,
+                        custom_author,
+                        ..
+                    } => (
+                        selected_ids.clone(),
+                        *use_first_meta,
+                        (!use_first_meta).then(|| custom_title.clone()),
+                        (!use_first_meta).then(|| custom_author.clone()),
+                    ),
+                    _ => return Task::none(),
+                };
+
+                if !use_first
+                    && title_opt
+                        .as_deref()
+                        .is_none_or(|s| s.trim().is_empty())
+                {
+                    if let ActiveModal::Merge { error, .. } = &mut self.modal {
+                        *error = Some("Titulus textus novi deest.".to_string());
+                    }
+                    return Task::none();
+                }
+
+                let mut docs = Vec::with_capacity(ids.len());
+                for id in &ids {
+                    match self.storage.get_text(id) {
+                        Ok(Some(d)) => docs.push(d),
+                        Ok(None) => {
+                            if let ActiveModal::Merge { error, .. } = &mut self.modal {
+                                *error = Some(format!("Textus '{id}' non inventus est."));
+                            }
+                            return Task::none();
+                        }
+                        Err(e) => {
+                            if let ActiveModal::Merge { error, .. } = &mut self.modal {
+                                *error = Some(e.to_string());
+                            }
+                            return Task::none();
+                        }
+                    }
+                }
+
+                match merge_documents(&docs, title_opt.as_deref(), author_opt.as_deref()) {
+                    Ok(merged) => {
+                        if let Err(e) = self.storage.save_text(&merged) {
+                            if let ActiveModal::Merge { error, .. } = &mut self.modal {
+                                *error = Some(e.to_string());
+                            }
+                        } else {
+                            let new_id = merged.id.clone();
+                            self.modal = ActiveModal::None;
+                            self.reload_library_selecting(Some(&new_id));
+                        }
+                    }
+                    Err(e) => {
+                        if let ActiveModal::Merge { error, .. } = &mut self.modal {
+                            *error = Some(e.to_string());
+                        }
+                    }
+                }
+                Task::none()
+            }
+
+            // --- Delete Confirmation ---
+            Message::ConfirmDeleteText => {
+                if let ActiveModal::ConfirmDelete { text_id, .. } = &self.modal {
+                    let id_to_delete = text_id.clone();
+                    match self.storage.delete_text(&id_to_delete) {
+                        Ok(_) => {
+                            if self
+                                .selected_text
+                                .as_ref()
+                                .is_some_and(|d| d.id == id_to_delete)
+                            {
+                                self.selected_text = None;
+                            }
+                            self.modal = ActiveModal::None;
+                            self.reload_library_selecting(None);
+                        }
+                        Err(e) => self.status_error = Some(e.to_string()),
+                    }
+                }
+                Task::none()
+            }
+        }
+    }
+
+    fn view(&self) -> Element<'_, Message> {
+        let palette = self.theme_mode.palette();
+        let header = view_global_header(self.active_tab, self.theme_mode, palette);
+
+        let workspace: Element<'_, Message> = match self.active_tab {
+            ActiveTab::Reader => view_reader(ReaderViewProps {
+                texts: &self.texts,
+                selected_text: self.selected_text.as_ref(),
+                show_interlinear: self.show_interlinear,
+                font_size: self.reading_font_size,
+                is_busy: self.is_busy,
+                busy_label: self.busy_label.as_deref(),
+                status_error: self.status_error.as_deref(),
+                palette,
+            }),
+            other => view_phase4_placeholder(other, palette),
+        };
+
+        let base_layout: Element<'_, Message> = column![header, workspace]
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into();
+
+        if let Some(modal_layer) = view_active_modal(ModalViewProps {
+            modal: &self.modal,
+            texts: &self.texts,
+            raw_import_editor: &self.raw_import_editor,
+            generate_prompt_editor: &self.generate_prompt_editor,
+            is_busy: self.is_busy,
+            has_env_api_key: self.has_configured_api_key(),
+            palette,
+        }) {
+            stack![base_layout, modal_layer]
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into()
+        } else {
+            base_layout
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn embedded_fonts_are_non_empty_valid_ttf_binaries() {
+        for font_bytes in [
+            FONT_CARDO_REGULAR_BYTES,
+            FONT_CARDO_BOLD_BYTES,
+            FONT_CARDO_ITALIC_BYTES,
+            FONT_OUTFIT_BYTES,
+        ] {
+            assert!(font_bytes.len() > 10_000, "Font file unexpectedly small");
+            // TrueType magic header: 0x00010000 or 'OTTO'
+            let magic = &font_bytes[0..4];
+            assert!(
+                magic == [0x00, 0x01, 0x00, 0x00] || magic == b"OTTO",
+                "Invalid OpenType/TrueType magic header: {magic:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn language_choices_populate_sources_and_targets() {
+        let sources = LanguageChoice::sources();
+        let targets = LanguageChoice::targets();
+        assert_eq!(sources.len(), 5);
+        assert_eq!(targets.len(), 7);
+        assert_eq!(LanguageChoice::find_or_default(&sources, "grc").code, "grc");
+    }
+
+    #[test]
+    fn app_builds_views_for_polytonic_greek_interlinear_and_all_modals() {
+        let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(|p| p.parent())
+            .expect("repo root")
+            .to_path_buf();
+
+        let tmp = tempfile::TempDir::new().unwrap();
+        let tmp_texts = tmp.path().join("data").join("texts");
+        std::fs::create_dir_all(&tmp_texts).unwrap();
+        std::fs::copy(
+            repo_root.join("De_Oratore_1.json"),
+            tmp.path().join("De_Oratore_1.json"),
+        )
+        .unwrap();
+        std::fs::copy(
+            repo_root
+                .join("data")
+                .join("texts")
+                .join("870d7ffe-84fa-4129-bcb8-66bf8d5e61a6.json"),
+            tmp_texts.join("870d7ffe-84fa-4129-bcb8-66bf8d5e61a6.json"),
+        )
+        .unwrap();
+
+        let (mut app, _) = MagisterApp::boot_in_dir(tmp.path().to_path_buf());
+        assert_eq!(app.texts.len(), 2, "Seed + Greek story should be loaded");
+
+        let _ = app.update(Message::SelectText(
+            "870d7ffe-84fa-4129-bcb8-66bf8d5e61a6".to_string(),
+        ));
+        assert_eq!(
+            app.selected_text.as_ref().map(|d| d.title.as_str()),
+            Some("Ἡ κόρη καὶ ἡ κίσσα")
+        );
+
+        // Vérifier la construction de l'arbre Iced avec et sans gloses interlinéaires + thème sombre
+        let _ = app.view();
+        let _ = app.update(Message::ToggleInterlinear);
+        assert!(!app.show_interlinear);
+        let _ = app.view();
+        let _ = app.update(Message::ToggleTheme);
+        let _ = app.view();
+
+        // Vérifier le rendu de chacune des 5 modales superposées via `stack!`
+        let first_id = app.texts[0].id.clone();
+        for msg in [
+            Message::OpenImportModal,
+            Message::OpenGenerateModal,
+            Message::OpenEditModal(first_id.clone()),
+            Message::OpenMergeModal,
+            Message::OpenDeleteConfirm(first_id, "Test".to_string()),
+        ] {
+            let _ = app.update(msg);
+            let _ = app.view();
+            let _ = app.update(Message::CloseModal);
+        }
+    }
+}

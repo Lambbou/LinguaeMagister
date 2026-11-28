@@ -92,10 +92,10 @@ LinguaeMagister/
 - [x] Résolution multi-sources de `GEMINI_API_KEY` (env et `.env.local` clé brute ou `KEY=VAL`, masquée dans `Debug` et transmise par en-tête sensible `x-goog-api-key`).
 - [x] Client asynchrone `reqwest` vers `gemini-2.5-flash` avec `responseSchema` (création, continuation *Generare sequentia*, et ajout de gloses par lots avec resynchronisation résiliente).
 
-### Phase 3 — Socle Desktop `Iced`, Spike Typographique & Lecteur Interlinéaire (`magister-app`)
-- [ ] Jalon 3.0 (Spike Typographique Go/No-Go) sur *Cardo*, grec polytonique et `WrappingRow` interlinéaire zéro *layout shift* (avec réversibilité vers `Dioxus Desktop`).
-- [ ] Thème humaniste parchemin / encre / sanguine + mode sombre.
-- [ ] Navigation globale en latin, `Index Textuum`, lecteur complet et les 4 dialogues (*Importare*, *Generare*, *Emendare*, *Fondere*).
+### Phase 3 — Socle Desktop `Iced`, Spike Typographique & Lecteur Interlinéaire (`magister-app`) *(Terminée)*
+- [x] Jalon 3.0 validé sous `Iced 0.13` : polices *Cardo* (Regular/Bold/Italic) et *Outfit* embarquées hors-ligne (`assets/fonts/`), façonnage OpenType avancé (`Shaping::Advanced` via `cosmic-text`/`rustybuzz`) pour le grec polytonique, et flux `WrappingRow` zéro *layout shift* (cellules à géométrie verrouillée via `Color::TRANSPARENT`).
+- [x] Thème humaniste parchemin (`#FCFAF2`) / encre (`#2B251F`) / sanguine (`#AE4330`) + bascule instantanée mode sombre cuivre (`Lux / Nox`).
+- [x] Navigation globale en latin, `Index Textuum` latéral, lecteur complet (+ zoom typographique `A-`/`A+`, *Generare sequentia*, *Addere Interlinearia*) et les 5 modales (*Importare*, *Generare*, *Emendare*, *Fondere*, *Delere*).
 
 ### Phase 4 — Portail, Planificateur & Jeux Leitner (`magister-app`)
 - [ ] Vue *Atrium* et vue *Ordo Hebdomadalis* connectées à `DualStorage`.
