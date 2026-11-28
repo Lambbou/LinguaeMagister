@@ -16,5 +16,8 @@ rfd.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 
+[build-dependencies]
+embed-resource.workspace = true
+
 [dev-dependencies]
 tempfile.workspace = true

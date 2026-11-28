@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logos/sigillum_aldinum.png" width="128" alt="Sigillum Aldinum — Logo Linguae Magister" />
+</p>
+
 # Linguae Magister (`v0.2.0`)
 
 *Platforma discendi linguarum antiquarum recentiorumque cum glosis interlinearibus.*

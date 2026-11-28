@@ -21,7 +21,7 @@ use magister_core::{
 use crate::state::{ActiveModal, ActiveTab, ImportMode, LanguageChoice, QuizSession};
 use crate::theme::{
     ThemeMode, FONT_CARDO_BOLD_BYTES, FONT_CARDO_ITALIC_BYTES, FONT_CARDO_REGULAR_BYTES,
-    FONT_OUTFIT_BYTES, SANS_REGULAR,
+    FONT_OUTFIT_BYTES, LOGO_SIGILLUM_PNG_BYTES, SANS_REGULAR,
 };
 use crate::views::header::view_global_header;
 use crate::views::home::{view_home, HomeViewProps};
@@ -31,6 +31,8 @@ use crate::views::quiz::view_quiz;
 use crate::views::reader::{view_reader, ReaderViewProps};
 
 fn main() -> iced::Result {
+    let window_icon = iced::window::icon::from_file_data(LOGO_SIGILLUM_PNG_BYTES, None).ok();
+
     iced::application(
         "Linguae Magister — Platforma Discendi",
         MagisterApp::update,
@@ -42,7 +44,11 @@ fn main() -> iced::Result {
     .font(FONT_CARDO_ITALIC_BYTES)
     .font(FONT_OUTFIT_BYTES)
     .default_font(SANS_REGULAR)
-    .window_size(Size::new(1360.0, 860.0))
+    .window(iced::window::Settings {
+        size: Size::new(1360.0, 860.0),
+        icon: window_icon,
+        ..iced::window::Settings::default()
+    })
     .run_with(MagisterApp::boot)
 }
 
@@ -1018,7 +1024,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn embedded_fonts_are_non_empty_valid_ttf_binaries() {
+    fn embedded_fonts_and_sigillum_icon_are_valid() {
         for font_bytes in [
             FONT_CARDO_REGULAR_BYTES,
             FONT_CARDO_BOLD_BYTES,
@@ -1032,6 +1038,9 @@ mod tests {
                 "Invalid OpenType/TrueType magic header: {magic:?}"
             );
         }
+
+        let icon = iced::window::icon::from_file_data(LOGO_SIGILLUM_PNG_BYTES, None);
+        assert!(icon.is_ok(), "Sigillum Aldinum PNG must decode as window icon");
     }
 
     #[test]

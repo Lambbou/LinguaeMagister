@@ -9,6 +9,14 @@ pub const FONT_CARDO_ITALIC_BYTES: &[u8] =
     include_bytes!("../../../assets/fonts/Cardo-Italic.ttf");
 pub const FONT_OUTFIT_BYTES: &[u8] = include_bytes!("../../../assets/fonts/Outfit-Regular.ttf");
 
+/// Logo officiel retenu : *Sigillum Aldinum* (PNG 512x512 à angles détourés transparents).
+pub const LOGO_SIGILLUM_PNG_BYTES: &[u8] =
+    include_bytes!("../../../assets/logos/sigillum_aldinum.png");
+
+pub fn app_logo_handle() -> iced::widget::image::Handle {
+    iced::widget::image::Handle::from_bytes(LOGO_SIGILLUM_PNG_BYTES)
+}
+
 /// Police humaniste classique (Alde Manuce / grec polytonique & latin).
 pub const SERIF_REGULAR: Font = Font::with_name("Cardo");
 
