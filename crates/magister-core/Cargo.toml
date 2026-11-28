@@ -1,0 +1,20 @@
+[package]
+name = "magister-core"
+description = "Core domain models, storage engine (SQLite/JSON), Leitner SRS, weekly planner, and Gemini AI client for Linguae Magister"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+base64.workspace = true
+rand.workspace = true
+reqwest.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio.workspace = true

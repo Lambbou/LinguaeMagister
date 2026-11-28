@@ -1,442 +1,228 @@
-# Documentation du Projet — Linguae Magister
+# Documentation Technique — Linguae Magister (Rust Native Desktop)
 
 ## Table des Matières
 
-- [1. Présentation](#1-présentation)
-  - [Fonctionnalités principales](#fonctionnalités-principales)
-  - [Public cible](#public-cible)
-- [2. Installation & Configuration](#2-installation--configuration)
-  - [Prérequis](#prérequis)
-  - [Installation](#installation)
-  - [Configuration de la clé API Gemini](#configuration-de-la-clé-api-gemini)
-- [3. Structure du Projet](#3-structure-du-projet)
-- [4. Architecture Technique](#4-architecture-technique)
-  - [Frontend](#1-frontend)
-  - [Backend — API Routes](#2-backend--api-routes)
-  - [Base de données](#3-base-de-données)
-  - [Intelligence Artificielle (Gemini)](#4-intelligence-artificielle-gemini)
-- [5. Format de Stockage des Textes](#5-format-de-stockage-des-textes)
-- [6. Flux de Données](#6-flux-de-données)
-- [7. Interface Utilisateur](#7-interface-utilisateur)
-- [8. API Reference](#8-api-reference)
+1. [Présentation Générale](#1-présentation-générale)
+2. [Arborescence Complète du Projet](#2-arborescence-complète-du-projet)
+3. [Noyau Métier (`magister-core`)](#3-noyau-métier-magister-core)
+   - [3.1 Modèles & Rétrocompatibilité JSON](#31-modèles--rétrocompatibilité-json)
+   - [3.2 Isolation des Chemins OS (`paths.rs`)](#32-isolation-des-chemins-os-pathsrs)
+   - [3.3 Persistance Hybride, Migrations SQLite & Sauvegardes (`storage/`)](#33-persistance-hybride-migrations-sqlite--sauvegardes-storage)
+   - [3.4 Système Leitner & Banque de 900 Exercices (`leitner.rs`, `exercises.rs`)](#34-système-leitner--banque-de-900-exercices-leitnerrs-exercisesrs)
+   - [3.5 Moteur des Fastes Romains (`roman_calendar.rs`)](#35-moteur-des-fastes-romains-roman_calendarrs)
+   - [3.6 Intégration IA Gemini & OCR Multimodal (`gemini.rs`)](#36-intégration-ia-gemini--ocr-multimodal-geminirs)
+   - [3.7 Mises à Jour Assistées & SHA-256 (`updater.rs`)](#37-mises-à-jour-assistées--sha-256-updaterrs)
+4. [Application Desktop GPU (`magister-app`)](#4-application-desktop-gpu-magister-app)
+   - [4.1 Identité Visuelle Humaniste, Polices & Vectoriel SVG](#41-identité-visuelle-humaniste-polices--vectoriel-svg)
+   - [4.2 Algorithme d'Interlignage Zéro Layout-Shift](#42-algorithme-dinterlignage-zéro-layout-shift)
+   - [4.3 Architecture Réactive Elm (`State` / `Message` / `Task`)](#43-architecture-réactive-elm-state--message--task)
+5. [Packaging, Installateurs & Pipeline CI/CD](#5-packaging-installateurs--pipeline-cicd)
+6. [Format des Données JSON](#6-format-des-données-json)
+7. [Commandes de Développement & Suite de Tests](#7-commandes-de-développement--suite-de-tests)
 
 ---
 
-## 1. Présentation
+## 1. Présentation Générale
 
-**Linguae Magister** est une application web de lecture immersive destinée aux apprenants de langues anciennes (grec ancien et latin). Elle permet de lire des textes littéraires classiques avec des traductions interlinéaires mot-à-mot, générées automatiquement par l'intelligence artificielle.
-
-### Fonctionnalités principales
-
-| Fonctionnalité | Description |
-|----------------|-------------|
-| **Bibliothèque de textes** | Liste latérale des textes stockés, avec métadonnées (titre, auteur, langue) et indicateur `Interlinearia` |
-| **Lecture avec gloses** | Affichage du texte original avec sa traduction sous chaque mot (option afficher/masquer sans décalage visuel) |
-| **Importation** | Coller du texte brut ou importer un fichier JSON structuré, segmentation automatique en paragraphes/tokens |
-| **Génération IA (Gemini)** | Décrire un sujet et Gemini génère un texte dans la langue d'origine avec gloses optionnelles |
-| **Enrichissement a posteriori** | Ajouter des gloses à un texte existant sans traduction via Gemini |
-| **Fusion de textes** | Combiner plusieurs textes en un seul |
-| **Édition / Suppression** | Modifier le titre ou l'auteur d'un texte, ou le supprimer |
-
-### Public cible
-
-- Étudiants de grec ancien et latin
-- Enseignants de langues classiques
-- Tout chercheur souhaitant travailler avec des textes interlinéaires
+**Linguae Magister** est une plateforme d'étude des langues anciennes et modernes distribuée sous la forme d'un **exécutable de bureau natif autonome** écrit intégralement en Rust. Initialement prototypée sous Next.js (`v0.1.0`), l'application a été entièrement réécrite afin d'éliminer toute dépendance à Node.js, au navigateur ou à des modules C externes, tout en offrant un rendu GPU fluide à 60 FPS, une interface 100 % en latin humaniste et un fonctionnement hors-ligne complet.
 
 ---
 
-## 2. Installation & Configuration
+## 2. Arborescence Complète du Projet
 
-### Prérequis
-
-- **Node.js** v18 ou supérieur
-- **npm**, **yarn** ou **pnpm**
-- Une clé API Gemini (obtenue via [Google AI Studio](https://aistudio.google.com))
-
-### Installation
-
-```bash
-# Se placer dans le répertoire du projet
-cd LinguaeMagister
-
-# Installer les dépendances
-npm install
-
-# Lancer le serveur de développement
-npm run dev
-```
-
-Ouvrir ensuite le navigateur à l'adresse **http://localhost:3000**.
-
-### Configuration de la clé API Gemini
-
-Créer un fichier `.env.local` à la racine du projet avec votre clé API :
-
-```env
-GEMINI_API_KEY=AIzaSy...votre_cle_api
-```
-
-L'application accepte également le format suivant (clé brute) :
-
-```
-AIzaSy...votre_cle_api
-```
-
----
-
-## 3. Structure du Projet
-
-```
+```text
 LinguaeMagister/
-├── src/
-│   ├── app/
-│   │   ├── layout.tsx          # Layout racine (html lang="la")
-│   │   ├── globals.css         # Styles globaux / variables CSS
-│   │   ├── page.tsx            # Composant principal (interface utilisateur
-│   │   │                         et logique frontend)
-│   │   └── api/
-│   │       ├── generate/route.ts     # POST — Générer un texte via Gemini
-│   │       ├── gloss/route.ts        # POST — Ajouter des gloses à un texte
-│   │       ├── texts/route.ts        # GET — Lister tous les textes
-│   │       │         POST — Importer un nouveau texte
-│   │       │         POST /merge     # Fuser plusieurs textes
-│   │       └── texts/[id]/route.ts  # GET — Obtenir un texte par ID
-│   │         PATCH — Mettre à jour titre/auteur
-│   │         DELETE — Supprimer un texte
-│   ├── lib/
-│   │   ├── db.ts           # Couche de données (SQLite / JSON fallback)
-│   │   └── gemini.ts       # Fonctions d'appel Gemini API
-├── data/
-│   └── texts/              # Fallback JSON (si SQLite indisponible)
-├── database.db             # Base SQLite (crée au démarrage)
-├── De_Oratore_1.json       # Texte seed initial
-├── package.json
-├── .env.local              # Clé API Gemini
-└── README.md               # Documentation d'usage utilisateur
+├── Cargo.toml                        # Définition du workspace Cargo
+├── .gitattributes                    # Normalisation LF (.sh) / CRLF (.ps1, .iss)
+├── .github/workflows/
+│   └── release.yml                   # Pipeline CI/CD (Clippy, tests, installateurs Win/Linux, Release)
+├── README.md                         # Guide utilisateur et démarrage rapide
+├── documentation.md                  # Présente référence technique détaillée
+├── PLAN_REFACTO_RUST.md              # Journal d'architecture et feuille de route (Phases 0 à 8)
+├── rapport_conception.md             # Étude de cas humaniste initiale et synthèse d'évolution
+├── De_Oratore_1.json                 # Texte de référence (embarqué aussi dans le binaire)
+├── database.db                       # Base SQLite locale utilisée en mode développement
+├── assets/
+│   ├── icon.ico                      # Icône multi-résolution Windows (16/32/48/256 px)
+│   ├── fonts/                        # Polices OFL embarquées (Cardo Regular/Bold/Italic, Outfit)
+│   └── logos/                        # Sceau officiel Sigillum Aldinum (PNG + SVG) & 3 variantes sauvegardées
+├── installer/
+│   ├── windows/
+│   │   ├── linguae-magister.iss      # Script d'installation Inno Setup 6 (espace utilisateur)
+│   │   └── build-installer.ps1       # Générateur Windows (.exe, .zip et SHA256SUMS.txt)
+│   └── linux/
+│       ├── install.sh                # Installateur / updater conforme XDG (~/.local/bin)
+│       └── package-linux.sh          # Générateur d'archive Linux (.tar.gz et SHA256SUMS.txt)
+├── crates/
+│   ├── magister-core/                # Bibliothèque métier pure (100 % indépendante de l'UI)
+│   │   ├── src/
+│   │   │   ├── lib.rs
+│   │   │   ├── error.rs              # MagisterError unifié (messages latins)
+│   │   │   ├── models.rs             # TextDocument, Paragraph, Token, WeeklyPlannerState, GrammarExercise
+│   │   │   ├── languages.rs          # Catalogue des 7 langues (lat, grc, deu, ita, ell, fra, eng)
+│   │   │   ├── text_ops.rs           # Segmentation texte brut -> tokens, ponctuation, fusion
+│   │   │   ├── leitner.rs            # Répétition espacée à 5 boîtes & tirage pondéré sans remise
+│   │   │   ├── exercises.rs          # Chargement statique et validation des 900 exercices JSON
+│   │   │   ├── roman_calendar.rs     # Moteur historique & philologique des Fasti Romani (4 époques, AUC)
+│   │   │   ├── paths.rs              # Isolation des répertoires OS (%APPDATA%, XDG, Portable, Dev)
+│   │   │   ├── updater.rs            # Mises à jour GitHub Releases + SHA-256 FIPS 180-4 + lancement assisté
+│   │   │   ├── gemini.rs             # Client asynchrone Gemini (génération, gloses par lots & Vision OCR)
+│   │   │   └── storage/
+│   │   │       ├── mod.rs            # Trait StorageBackend, corpus embarqué & orchestrateur DualStorage
+│   │   │       ├── sqlite.rs         # Backend rusqlite bundled + migrations PRAGMA user_version + backups
+│   │   │       └── json_fs.rs        # Backend de secours sur fichiers JSON
+│   │   └── tests/
+│   │       ├── integration_corpus.rs # Tests corpus, DualStorage, Leitner et Fasti Romani
+│   │       ├── gemini_client.rs      # Tests génération, gloses par lots et import OCR multi-images
+│   │       └── packaging_and_updates.rs # Tests chemins OS, migrations/backups SQLite et SHA-256 updater
+│   └── magister-app/                 # Exécutable Desktop GPU (Iced 0.13)
+│       ├── build.rs                  # Intégration de l'icône Windows via embed-resource
+│       └── src/
+│           ├── main.rs               # Point d'entrée, état global MagisterApp, tâches Tokio & tests UI
+│           ├── state.rs              # ActiveTab, RomanCalendarState, QuizSession, ActiveModal
+│           ├── theme.rs              # Palettes Parchemin (Lux) & Cuivre (Nox), styles de widgets
+│           └── views/
+│               ├── header.rs         # Bandeau global en latin + SVG Sigillum + badge version/update
+│               ├── home.rs           # Portail Atrium (5 cartes d'activité)
+│               ├── reader.rs         # Lectio Litterarum & flux interlinéaire
+│               ├── calendar.rs       # Fasti Romani (phrase latine, slider historique, grille cliquable)
+│               ├── modals.rs         # 6 modales superposées (Import/OCR, Generate, Edit, Merge, Delete, Update)
+│               ├── planner.rs        # Ordo Hebdomadalis sur 7 jours
+│               └── quiz.rs           # Arène QCM partagée (Déclinaisons & Conjugaisons)
+└── data/
+    ├── texts/                        # Corpus JSON de référence (embarqué à la compilation)
+    └── exercises/                    # 900 exercices grammaticaux au format JSON pur
 ```
 
 ---
 
-## 4. Architecture Technique
+## 3. Noyau Métier (`magister-core`)
 
-### 4.1 Frontend
+### 3.1 Modèles & Rétrocompatibilité JSON
+Le désérialiseur personnalisé de `TextDocument` accepte indifféremment un champ `content` encodé sous forme de tableau JSON (`[{"type": "paragraph", ...}]`, format des fichiers `.json`) ou sous forme de chaîne JSON sérialisée (format de la colonne `TEXT` dans SQLite). `TextDocument::normalize` garantit un `id` valide (UUID v4 si absent), recalcule `word_count` (hors ponctuation pure) et détermine `has_interlinear`.
 
-Le frontend est un **seul composant React** (`src/app/page.tsx`) qui gère l'intégralité de l'interface :
+### 3.2 Isolation des Chemins OS (`paths.rs`)
+Afin qu'un installateur ou une mise à jour ne puisse jamais écraser les données de l'utilisateur, `resolve_app_paths()` détermine automatiquement le mode d'exécution (`RuntimeDataMode`) :
+1. **Variable explicite** `LINGUAE_MAGISTER_DATA_DIR` si définie.
+2. **Mode Portable (`Portable`)** si un fichier marqueur `.portable` jouxte l'exécutable.
+3. **Mode Développement (`DevWorkspace`)** si `Cargo.toml` et `crates/magister-core` sont détectés dans l'arborescence courante (`./database.db`).
+4. **Mode Installé (`InstalledOsData`)** sinon :
+   - **Windows** : `%APPDATA%\LinguaeMagister\` (`database.db`, `backups/`, `updates/`, `.env.local`).
+   - **Linux / Unix (XDG)** : données dans `$XDG_DATA_HOME/linguae-magister` (`~/.local/share/linguae-magister`) et configuration dans `$XDG_CONFIG_HOME/linguae-magister` (`~/.config/linguae-magister`).
+   - **macOS** : `~/Library/Application Support/LinguaeMagister`.
 
-- **États** : gestion via `useState` et `useEffect` (pas de Redux, Zustand n'est pas utilisé dans le code final)
-- **Données** : appels `fetch` directs vers les API Routes Next.js
-- **Modales** : importation, génération IA, édition, fusion — toutes inline dans `page.tsx`
-- **Icônes** : bibliothèque `lucide-react`
+### 3.3 Persistance Hybride, Migrations SQLite & Sauvegardes (`storage/`)
+`DualStorage` implémente le trait `StorageBackend` (`Send + Sync`) :
+1. **Schéma SQLite versionné (`CURRENT_SCHEMA_VERSION = 2`)** via `PRAGMA user_version` :
+   - **Version 1** : tables `texts`, `planner`, `leitner_progress`.
+   - **Version 2** : tables `seeded_items (item_id PRIMARY KEY, seeded_at)` et `app_metadata (key PRIMARY KEY, value)` + index `idx_texts_source_lang`.
+2. **Sauvegarde automatique pré-migration** : lorsqu'une base existante d'une version antérieure (`user_version < CURRENT_SCHEMA_VERSION`) est ouverte, `SqliteStorage` copie d'abord le fichier vers `backups/database_v{old}_to_v{new}_{timestamp}.db` (en conservant automatiquement les 5 dernières sauvegardes) avant d'exécuter les migrations dans des transactions atomiques.
+3. **Protection anti-rétrogradation** : si `user_version > CURRENT_SCHEMA_VERSION`, `SqliteStorage` lève `MagisterError::DatabaseNewerThanApp` sans modifier un seul octet du fichier.
+4. **Corpus officiel embarqué & idempotent (`EMBEDDED_CORPUS` + `seeded_items`)** : les 3 textes de référence (*Cicéron*, *Ennius*, *Ἡ κόρη καὶ ἡ κίσσα*) sont compilés dans le binaire. Au premier lancement sur un poste vierge, ils sont insérés et marqués dans `seeded_items`. Si l'utilisateur supprime ensuite l'un de ces textes, une mise à jour ultérieure ne le réinsérera jamais, tandis que tout *nouveau* texte officiel ajouté dans une future version sera importé automatiquement.
+5. **Mode secours (`JsonFileStorage`)** : bascule transparente sur fichiers JSON (`texts/*.json`, `planner.json`, `leitner.json`, `seeded_items.json`) si SQLite ne peut pas être ouvert.
 
-```
-┌─────────────────────────────────────────────┐
-│              Top Bar (menu)                  │
-│  Importer   Generare   Fondere   Glosses     │
-├──────────┬──────────────────────────────────┤
-│ Side     │            Reading               │
-│ bar      │            Pane                  │
-│          │                                  │
-│ — Textus │    Arma virumque primo ...       │
-│           │    Les armes homme  first ...   │
-│ — Alia   │    ...                           │
-└──────────┴──────────────────────────────────┘
-```
+### 3.4 Système Leitner & Banque de 900 Exercices (`leitner.rs`, `exercises.rs`)
+Les 9 fichiers JSON de `data/exercises/` (400 déclinaisons et 500 conjugaisons) sont intégrés à la compilation via `include_str!` et validés structurellement :
+- Chaque exercice occupe une boîte de `1` à `5` (défaut : `1`), avec un poids de tirage `poids = 6 - boîte` (`Arca I` = 5, `Arca V` = 1).
+- Une bonne réponse promeut l'exercice (`min(boîte + 1, 5)`) ; une erreur le ramène en `Arca I`.
 
-### 4.2 Backend — API Routes
+### 3.5 Moteur des Fastes Romains (`roman_calendar.rs`)
+Modélise l'évolution historique et philologique du calendrier romain à travers 4 époques (`CalendarEra`) :
+1. **`ArchaicRomulean`** : 10 mois (304 jours, de *Martius* à *December*).
+2. **`RepublicanNuma`** : 12 mois pré-juliens (355 jours, mois pairs ramenés à 29 jours, *Februarius* à 28 jours).
+3. **`JulianCaesar`** : réforme solaire de 709 `a.U.c.` (45 `a.Chr.n.`), 365/366 jours, *Quintilis* → *Iulius*, maintien de *Sextilis*.
+4. **`AugustanModern`** : réforme de 746 `a.U.c.` (8 `a.Chr.n.`), *Sextilis* → *Augustus*, règle grégorienne à partir de 1582 `p.Chr.n.`.
 
-Les API Routes Next.js servent de pont entre le frontend et la base de données (ou Gemini) :
+Calcule pour chaque jour :
+- Les **accords morphologiques exacts** des adjectifs de mois (1re/2e déclinaison `-as / -is` pour *Ianuarius, Februarius, Martius, Maius, Iunius, Iulius, Augustus* contre 3e déclinaison `-es / -ibus` pour *Aprilis, Quintilis, Sextilis, September, October, November, December*),
+- Le **décompte inclusif romain** (*Kalendae*, *Nonae* le 7/5, *Idus* le 15/13, *pridie*, *ante diem <ordinal>*), ainsi que le véritable jour intercalaire bissextile du 24 février (*ante diem bis sextum Kalendas Martias*),
+- Les lettres nundinales (`A`..`H`), les fêtes romaines notables et la conversion bidirectionnelle **AUC varronien (`1 a.U.c. = 753 a.Chr.n.`, sans an zéro) ↔ calendrier civil**.
 
-| Route | Méthode | Description |
-|-------|---------|-------------|
-| `/api/texts` | GET | Retourne la liste de tous les textes (métadonnées uniquement) |
-| `/api/texts` | POST | Crée un nouveau texte (import brut ou JSON structuré) |
-| `/api/texts/merge` | POST | Fusionne plusieurs textes en un seul |
-| `/api/texts/[id]` | GET | Retourne les détails complets d'un texte par son ID |
-| `/api/texts/[id]` | PATCH | Met à jour le titre et/ou l'auteur d'un texte |
-| `/api/texts/[id]` | DELETE | Supprime un texte par son ID |
-| `/api/generate` | POST | Génère un nouveau texte via Gemini (avec ou sans gloses) |
-| `/api/gloss` | POST | Ajoute des gloses à un texte existant via Gemini |
+### 3.6 Intégration IA Gemini & OCR Multimodal (`gemini.rs`)
+`GeminiClient` interroge `gemini-2.5-flash` avec `responseMimeType: "application/json"` et `responseSchema` strict :
+- **Sécurité** : clé transmise via l'en-tête HTTP `x-goog-api-key` marqué `sensitive` dans `reqwest` et masquée (`[REDACTED]`) dans `Debug`.
+- **Découpage par lots & alignement résilient** : `generate_glosses_for_document` segmente les longs textes par lots (~180 tokens) et `align_glosses_to_tokens` applique une fenêtre glissante de 4 tokens afin d'absorber toute ponctuation isolée omise par le LLM sans décaler l'interligne.
+- **Importation OCR multi-photos (`import_text_from_images`)** : pipeline en deux étapes :
+  1. Envoi multimodal Base64 (`inlineData` PNG/JPEG/WebP) de toutes les photographies dans l'ordre avec un prompt paléographique dédié aux éditions anciennes (fusion des mots coupés en fin de ligne ou de page, normalisation des `ſ` longs et ligatures de la Renaissance, préservation du grec polytonique, retrait des titres courants/folios, application des instructions personnalisées de l'utilisateur).
+  2. Génération automatique des gloses interlinéaires sur le document unifié.
 
-### 4.3 Base de données
-
-La couche `db.ts` implémente une **double stratégie de persistence** :
-
-1. **SQLite** (`better-sqlite3`) — Mode principal
-   - Fichier `database.db` à la racine
-   - Table `texts` avec colonnes : `id`, `title`, `author`, `sourceLanguage`, `targetLanguage`, `hasInterlinear`, `wordCount`, `content`
-2. **Fallback JSON** — Mode alternatif
-   - Si `better-sqlite3` ne peut pas être chargé (binaire natif indisponible), bascule automatique sur des fichiers `.json` dans le dossier `data/texts/`
-
-```
-┌─────────────尝试 SQLite ───────────┐
-│                                     │
-│  Réussi ? ←——— Non ←—— Seed auto   │
-│    ↓                                │
-│  SQLite (database.db)              │
-│                                     │
-│  JSON files (data/texts/*.json)    │
-└─────────────────────────────────────┘
-```
-
-Opérations disponibles : `getAllTexts()`, `getTextById()`, `saveText()`, `deleteText()`
-
-### 4.4 Intelligence Artificielle (Gemini)
-
-La bibliothèque `gemini.ts` contient deux fonctions exportées qui appellent l'API Gemini REST directement via `fetch` :
-
-| Fonction | Description |
-|----------|-------------|
-| `generateTextFromLLM()` | Génère un texte complet avec métadonnées, paragraphe et tokens (structure JSON validée par Schema) |
-| `generateGlossesForTokens()` | Traduit mot-à-mot une liste de tokens existants |
-
-Utilise le modèle **gemini-2.5-flash** avec des **JSON Schema** pour garantir un retour structuré valide.
+### 3.7 Mises à Jour Assistées & SHA-256 (`updater.rs`)
+Implémente la stratégie **Option A** sans dépendance cryptographique externe :
+- Comparateur sémantique `SemVer` (`0.2.0 < 0.2.1 < 0.3.0-rc.1 < 0.3.0`).
+- Implémentation pure Rust de **SHA-256 conforme au standard NIST FIPS 180-4** (`sha256_hex`), validée sur les vecteurs officiels NIST.
+- Sélection automatique de l'installateur Windows (`.exe`) ou de l'archive Linux (`.tar.gz`), téléchargement de `SHA256SUMS.txt` et vérification stricte avant lancement : en cas de divergence (`ChecksumMismatch`), le fichier téléchargé est immédiatement détruit.
+- Exécution non destructive : lancement de l'installateur Inno Setup en mode `/SILENT /CLOSEAPPLICATIONS /RESTARTAPPLICATIONS` sous Windows, ou extraction et appel de `sh ./install.sh --update` sous Linux.
 
 ---
 
-## 5. Format de Stockage des Textes
+## 4. Application Desktop GPU (`magister-app`)
 
-Chaque texte est stocké sous la forme d'un objet JSON sérialisé :
+### 4.1 Identité Visuelle Humaniste, Polices & Vectoriel SVG
+- **Sceau officiel *Sigillum Aldinum*** : rendu en **SVG vectoriel pur** (`sigillum_mini.svg` via `iced::widget::svg`) dans le bandeau supérieur pour une netteté parfaite à toute échelle DPI, et intégré en multi-résolution dans l'exécutable Windows (`assets/icon.ico` via `embed-resource`). Les 4 propositions artistiques (*Sigillum Aldinum*, *Volumen Bilingue*, *Columna & Calamus*, *Noctua Minervae*) sont conservées dans `assets/logos/`.
+- **Typographie** : polices **Cardo** (`Regular`, `Bold`, `Italic`) et **Outfit** embarquées via `include_bytes!`. Tous les widgets `text` utilisent `text::Shaping::Advanced` (`cosmic-text` + `rustybuzz`) pour un positionnement exact des diacritiques grecs combinés et des symboles typographiques (`×`, `↑`, `↓`, `★`).
+
+### 4.2 Algorithme d'Interlignage Zéro Layout-Shift
+Chaque paragraphe est rendu par un `row(cells).spacing(10).wrap()`, où chaque `Token` forme une colonne `[mot_original, glose]`. Lorsque `show_interlinear = false`, le widget `text` de la glose conserve sa chaîne, sa police et ses dimensions exactes mais reçoit `Color::TRANSPARENT` : les coordonnées `(x, y)` de chaque mot de la page demeurent identiques au pixel près.
+
+### 4.3 Architecture Réactive Elm (`State` / `Message` / `Task`)
+Toutes les entrées/sorties bloquantes ou réseau (dialogues natifs `rfd::AsyncFileDialog`, génération/OCR Gemini, interrogation GitHub Releases et téléchargement SHA-256) s'exécutent de façon asynchrone sur `tokio` via `iced::Task::perform`.
+
+---
+
+## 5. Packaging, Installateurs & Pipeline CI/CD
+
+1. **Installateur Windows (`installer/windows/linguae-magister.iss` & `build-installer.ps1`)** :
+   - Basé sur **Inno Setup 6** avec `AppId` constant et `PrivilegesRequired=lowest` (`%LOCALAPPDATA%\Programs\LinguaeMagister`).
+   - Ne touche jamais à `%APPDATA%\LinguaeMagister\database.db` lors d'une installation ou mise à jour, et conserve les données personnelles par défaut lors d'une désinstallation (sauf confirmation explicite de l'utilisateur).
+2. **Script Linux (`installer/linux/install.sh` & `package-linux.sh`)** :
+   - Installe atomiquement (`cp` + `mv -f`) le binaire dans `~/.local/bin/linguae-magister`, les icônes dans `~/.local/share/icons/hicolor/` et le lanceur `.desktop` dans `~/.local/share/applications/`.
+   - Supporte `--update`, `--uninstall` (conserve `~/.local/share/linguae-magister`) et `--purge`.
+3. **GitHub Actions (`.github/workflows/release.yml`)** :
+   - Déclenché sur tout tag `v*.*.*` (ou manuellement via `workflow_dispatch`).
+   - Exécute `cargo clippy -- -D warnings` + `cargo test --workspace`, construit les artefacts Windows et Linux, fusionne `SHA256SUMS.txt` et publie automatiquement la *GitHub Release*.
+
+---
+
+## 6. Format des Données JSON
+
+Exemple de fichier texte JSON compatible avec *Importare Textum* :
 
 ```json
 {
-  "id": "urn:magister:text:0192a3b4-7d23-4c9f",
-  "title": "Apologie de Socrate (Extrait)",
-  "author": "Platon",
-  "sourceLanguage": "greek",
-  "targetLanguage": "latin",
+  "id": "870d7ffe-84fa-4129-bcb8-66bf8d5e61a6",
+  "title": "Ἡ κόρη καὶ ἡ κίσσα",
+  "author": "Gemini Rhetor",
+  "sourceLanguage": "grc",
+  "targetLanguage": "lat",
   "hasInterlinear": true,
-  "wordCount": 18,
+  "wordCount": 2,
   "content": [
     {
       "type": "paragraph",
       "tokens": [
-        { "w": "Ὅτι", "t": "Ce que" },
-        { "w": "μὲν", "t": "en vérité" },
-        { "w": "ὑμεῖς,", "t": "vous," },
-        { "w": "οὐκ", "t": null }
+        { "w": "Ἦν", "t": "erat" },
+        { "w": "κόρη.", "t": "puella." }
       ]
     }
   ]
 }
 ```
 
-### Champs principaux
-
-| Champ | Type | Description |
-|-------|------|-------------|
-| `id` | string | Identifiant unique (UUID) |
-| `title` | string | Titre du texte |
-| `author` | string | Nom de l'auteur |
-| `sourceLanguage` | string | Code langue source (`greek`, `latin`) |
-| `targetLanguage` | string | Code langue cible (`latin`, `french`, `english`) |
-| `hasInterlinear` | boolean | Indique s'il y a des gloses partielles ou totales |
-| `wordCount` | number | Nombre total de tokens |
-| `content` | json | Tableau structurée de paragraphes et tokens |
-
-### Structure d'un token
-
-| Champ | Type | Description |
-|-------|------|-------------|
-| `w` | string | Mot original (y compris ponctuation) |
-| `t` | string \|\| null | Tradulation interlinéaire (peut être `null`) |
-
-### Trois états de traduction possibles
-
-1. **Traduction totale** : tous les tokens ont un `"t"` non null
-2. **Traduction partielle** : certains tokens ont `"t": null`
-3. **Aucune traduction** : tous les tokens ont `"t": null` — la structure reste cependant en place pour permettre une génération de glose ultérieure
-
 ---
 
-## 6. Flux de Données
+## 7. Commandes de Développement & Suite de Tests
 
+```powershell
+# Vérification statique stricte (aucun avertissement toléré)
+cargo clippy --workspace --all-targets -- -D warnings
+
+# Exécution des 20 tests unitaires et d'intégration :
+# - 3 tests UI & ressources embarquées (magister-app)
+# - 5 tests client Gemini & OCR multimodal (gemini_client)
+# - 7 tests corpus, DualStorage, Leitner & Fasti Romani (integration_corpus)
+# - 5 tests chemins OS, migrations/backups SQLite & SHA-256 updater (packaging_and_updates)
+cargo test --workspace
+
+# Compilation de distribution optimisée
+cargo build --workspace --release
 ```
-Utilisateur (interface latine)
-         │
-         ├─→ Sidebar liste textes ───────────┐
-         │                                     │
-         ├─→ Sélection texte par ID            │──── GET /api/texts/:id ──── db.getTextById()
-         │                                     │
-         ├─→ Importer brute (raw text)        │──── POST /api/texts ──── parseRawTextToTokens()
-         │                                     │                   ──── db.saveText()
-         ├─→ Importer JSON                    │
-         │                                     │
-         ├─→ Générer avec IA                  │──── POST /api/generate  ── generateTextFromLLM() (Gemini)
-         │                                     │                 ──── db.saveText()
-         │                                     │
-         ├─→ Ajouter gloses à un texte        │──── POST /api/gloss     ── generateGlossesForTokens() (Gemini)
-         │                                     │                 ──── db.saveText()
-         │                                     │
-         ├─→ Fusionner textes                 │──── POST /api/texts/merge ── combinaison de contenus
-         │                                     │                 ──── db.saveText()
-         │                                     │
-         └─→ Éditer / Supprimer       ┐──── PATCH or DELETE /api/texts/:id — db.updateText() / db.deleteText()
-
-```
-
----
-
-## 7. Interface Utilisateur
-
-### Palette de couleurs ("Papier & Encre")
-
-| Élément | Couleur | Valeur |
-|---------|---------|--------|
-| Fond principal | Blanc ivoire / parchemin doux | `#FCFAF2` |
-| Texte original | Charbon chaud | `#2A2421` |
-| Traductions interlinéaires | Rouge terre cuite / sanguine | `#9E472A` |
-| Bandeaux & Menus | Sable chaud | `#F3ECE0` |
-| Sélections / Highlights | Doré doux | `#E8DFCD` |
-| Bordures | Ligne fine et discrète | `#DFD5C6` |
-
-### Technologie d'interlignage stable
-
-Les gloses interlinéaires se masquent par **opacity + pointer-events**, **en conservant leur espace DOM** :
-
-```css
-/* Gloses visibles */
-.gloss-word { opacity: 1; }
-
-/* Gloses masquées — l'espace reste reservé, aucun décalage visuel */
-.hide-glosses .gloss-word {
-  opacity: 0;
-  pointer-events: none;
-  /* height conservé en DOM → l'interligne global ne change pas */
-}
-```
-
-### Typographie
-
-- **Texte classique** : `Cardo` (conçue pour hellénistes et latinistes, style Renaissance)
-- **Interface** : `Outfit` ou `Inter` (sans-serif sobre)
-
----
-
-## 8. API Reference
-
-### GET `/api/texts`
-
-Retourne la liste de tous les textes stockés.
-
-**Réponse :**
-```json
-{
-  "success": true,
-  "texts": [
-    {
-      "id": "...",
-      "title": "De Oratore I",
-      "author": "Cicero",
-      "sourceLanguage": "Latin",
-      "targetLanguage": "French",
-      "hasInterlinear": true,
-      "wordCount": 1250
-    }
-  ]
-}
-```
-
-### POST `/api/texts`
-
-Crée un nouveau texte. Deux modes au choix :
-
-**Mode brut (rawText)** :
-```json
-{
-  "title": "Nouveau Textus",
-  "author": "Inconnu",
-  "sourceLanguage": "greek",
-  "targetLanguage": "latin",
-  "rawText": "Ἐν ἀρχῇ ἦν ὁ λόγος...\n\n..."
-}
-```
-
-**Mode JSON structuré** (format natif Linguae Magister) :
-```json
-{
-  "id": "...",
-  "title": "Nouveau Textus",
-  "author": "Inconnu",
-  "sourceLanguage": "greek",
-  "targetLanguage": "latin",
-  "hasInterlinear": true,
-  "content": [
-    { "type": "paragraph", "tokens": [
-      { "w": "Ἐν", "t": "Dans" },
-      { "w": "ἀρχῇ", "t": "le commencement" }
-    ]}
-  ]
-}
-```
-
-### POST `/api/texts/merge`
-
-Fusionne plusieurs textes en un seul.
-
-**Requête :**
-```json
-{
-  "ids": ["uuid-1", "uuid-2", "uuid-3"],
-  "title": "Opera Combinata",
-  "author": "Authores Varii"
-}
-```
-
-### GET `/api/texts/[id]`
-
-Retourne les détails complets d'un texte.
-
-**Réponse :**
-```json
-{
-  "success": true,
-  "text": { ... /* tous les champs du format de stockage */ }
-}
-```
-
-### PATCH `/api/texts/[id]`
-
-Met à jour le titre et/ou l'auteur d'un texte.
-
-**Requête :**
-```json
-{
-  "title": "Nouveau titre",
-  "author": "Nouvel auteur"
-}
-```
-
-### DELETE `/api/texts/[id]`
-
-Supprime un texte par son ID.
-
-### POST `/api/generate`
-
-Génère un nouveau texte via l'API Gemini avec ou sans gloses interlinéaires.
-
-**Requête :**
-```json
-{
-  "prompt": "Une fable de Phèdre sur le lion et la souris",
-  "sourceLanguage": "Latin",
-  "targetLanguage": "French",
-  "withInterlinear": true
-}
-```
-
-### POST `/api/gloss`
-
-Ajoute des gloses interlinéaires à un texte existant via l'API Gemini.
-
-**Requête :**
-```json
-{
-  "id": "uuid-du-texte",
-  "targetLanguage": "french"
-}
-```
-
----
-
-*Dernière mise à jour : 2026-06-27*
