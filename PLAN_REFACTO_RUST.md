@@ -105,3 +105,18 @@ LinguaeMagister/
 - [x] Suppression des anciens fichiers Next.js/TypeScript (`src/`, `package.json`, `next.config.mjs`, `tsconfig.json`, `next-env.d.ts`, `scratch/`).
 - [x] Configuration Windows sans console parasite (`windows_subsystem = "windows"` en mode `--release`), mise à jour complète de `README.md` et `documentation.md`.
 - [x] Build optimisé `cargo build --release`, vérifications `cargo clippy -- -D warnings` / `cargo test --workspace` et création du tag Git `v0.2.0`.
+
+### Phase 6 — Identité Visuelle *Sigillum Aldinum* & Immersion 100 % Latine *(Terminée)*
+- [x] Création et archivage des 4 propositions de logos dans `assets/logos/` (*Sigillum Aldinum*, *Volumen Bilingue*, *Columna & Calamus*, *Noctua Minervae*).
+- [x] Déclinaison vectorielle simplifiée `sigillum_mini.svg` (rendu net à toute résolution dans la barre supérieure via `iced::widget::svg`) et icône Windows multi-tailles `assets/icon.ico` (`embed-resource`).
+- [x] Harmonisation intégrale de l'interface hors contenu pédagogique en latin classique (suppression des mentions françaises résiduelles, glyphes Unicode façonnés via `Shaping::Advanced`).
+
+### Phase 7 — *Fasti Romani* & Extraction OCR Multi-Photos *Ex Imaginibus* *(Terminée)*
+- [x] Activité interactive **`Fasti Romani`** (`roman_calendar.rs` & `views/calendar.rs`) accessible depuis l'*Atrium* et le bandeau supérieur : grande phrase latine centrée, curseur d'évolution historique à 4 époques (Romulus 10 mois → Numa 12 mois → Jules César → Auguste), dates **AUC** + équivalent grégorien (`a.Chr.n.` / `p.Chr.n.`), grille cliquable et explication philologique (*Kalendae*, *Nonae*, *Idus*, *pridie*, *ante diem*, *bis sextum*).
+- [x] Importation multimodale **`Ex Imaginibus`** dans *Lectio Litterarum* : sélection ordonnée d'une ou plusieurs photographies de pages (y compris d'ouvrages anciens), choix des langues source/gloses, instructions personnalisées au LLM, transcription paléographique Gemini et génération automatique de l'interligne en un document unique.
+
+### Phase 8 — Isolation des Données OS, Migrations SQLite, Mises à jour SHA-256 & Packaging *(Terminée)*
+- [x] Séparation automatique des chemins (`paths.rs`) : `%APPDATA%\LinguaeMagister` (Windows) et `~/.local/share/linguae-magister` (Linux XDG) en mode installé, avec maintien automatique des modes *DevWorkspace* et *Portable* (`.portable`).
+- [x] Migrations SQLite versionnées (`PRAGMA user_version = 2`), sauvegarde automatique pré-migration dans `backups/`, garde-fou anti-rétrogradation et corpus officiel embarqué idempotent (`seeded_items`).
+- [x] Système de mise à jour assistée via GitHub Releases (`updater.rs` + modale `Renovatio Programmatis`) avec vérification d'intégrité **SHA-256 (FIPS 180-4)**.
+- [x] Scripts de packaging Windows (`installer/windows/linguae-magister.iss` + `build-installer.ps1`), Linux (`installer/linux/install.sh` + `package-linux.sh`) et workflow CI/CD automatisé (`.github/workflows/release.yml`).
