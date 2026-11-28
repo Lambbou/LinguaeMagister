@@ -239,7 +239,7 @@ impl Default for WeeklyPlannerState {
                     day_name_french: "Lundi".to_string(),
                     day_name_latin: "Dies Lunae".to_string(),
                     languages: vec!["deu".to_string()],
-                    custom_notes: Some("Grammaire & vocabulaire allemand".to_string()),
+                    custom_notes: Some("Grammatica et copia verborum Germanica".to_string()),
                     completed: false,
                 },
                 DayPlan {
@@ -247,7 +247,7 @@ impl Default for WeeklyPlannerState {
                     day_name_french: "Mardi".to_string(),
                     day_name_latin: "Dies Martis".to_string(),
                     languages: vec!["ita".to_string()],
-                    custom_notes: Some("Conjugaison & lecture italien".to_string()),
+                    custom_notes: Some("Coniugatio et lectio Italica".to_string()),
                     completed: false,
                 },
                 DayPlan {
@@ -255,7 +255,7 @@ impl Default for WeeklyPlannerState {
                     day_name_french: "Mercredi".to_string(),
                     day_name_latin: "Dies Mercurii".to_string(),
                     languages: vec!["ell".to_string()],
-                    custom_notes: Some("Déclinaisons & conversation grec moderne".to_string()),
+                    custom_notes: Some("Declinationes et sermo Graecus recens".to_string()),
                     completed: false,
                 },
                 DayPlan {
@@ -263,7 +263,7 @@ impl Default for WeeklyPlannerState {
                     day_name_french: "Jeudi".to_string(),
                     day_name_latin: "Dies Iovis".to_string(),
                     languages: vec!["deu".to_string()],
-                    custom_notes: Some("Pratique des cas & déclinaisons allemandes".to_string()),
+                    custom_notes: Some("Exercitatio casuum Germanicorum".to_string()),
                     completed: false,
                 },
                 DayPlan {
@@ -271,7 +271,7 @@ impl Default for WeeklyPlannerState {
                     day_name_french: "Vendredi".to_string(),
                     day_name_latin: "Dies Veneris".to_string(),
                     languages: vec!["ita".to_string()],
-                    custom_notes: Some("Passato prossimo & subjonctif italien".to_string()),
+                    custom_notes: Some("Praeteritum et coniunctivus Italicus".to_string()),
                     completed: false,
                 },
                 DayPlan {
@@ -279,7 +279,7 @@ impl Default for WeeklyPlannerState {
                     day_name_french: "Samedi".to_string(),
                     day_name_latin: "Dies Saturni".to_string(),
                     languages: vec!["ell".to_string()],
-                    custom_notes: Some("Lecture & vocabulaire grec moderne".to_string()),
+                    custom_notes: Some("Lectio et vocabula Graeca recentia".to_string()),
                     completed: false,
                 },
                 DayPlan {
@@ -287,7 +287,7 @@ impl Default for WeeklyPlannerState {
                     day_name_french: "Dimanche".to_string(),
                     day_name_latin: "Dies Solis".to_string(),
                     languages: vec!["revisions".to_string()],
-                    custom_notes: Some("Révisions globales de la semaine".to_string()),
+                    custom_notes: Some("Recognitio generalis totius hebdomadis".to_string()),
                     completed: false,
                 },
             ],

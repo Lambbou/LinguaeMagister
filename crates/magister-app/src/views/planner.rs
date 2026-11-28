@@ -13,7 +13,7 @@ use crate::theme::{
 };
 use crate::Message;
 
-/// Vue complète `Ordo Hebdomadalis Discendi` : planificateur sur 7 jours persisté via `DualStorage`.
+/// Vue complète `Ordo Hebdomadalis Discendi` intégralement rédigée en latin.
 pub fn view_planner<'a>(planner: &'a WeeklyPlannerState, p: Palette) -> Element<'a, Message> {
     let completed = planner.completed_days_count();
     let pct = planner.completion_percent();
@@ -25,14 +25,11 @@ pub fn view_planner<'a>(planner: &'a WeeklyPlannerState, p: Palette) -> Element<
                 .size(34)
                 .color(p.accent)
                 .shaping(text::Shaping::Advanced),
-            text(
-                "Organisez votre semaine d'apprentissage linguistique. \
-                 Les modifications sont sauvegardées automatiquement."
-            )
-            .font(SANS_REGULAR)
-            .size(14)
-            .color(p.text_muted)
-            .shaping(text::Shaping::Advanced),
+            text("Dispone pensum cuiusque diei. Mutationes statim servantur.")
+                .font(SANS_REGULAR)
+                .size(14)
+                .color(p.text_muted)
+                .shaping(text::Shaping::Advanced),
         ]
         .spacing(4),
         horizontal_space(),
@@ -45,7 +42,7 @@ pub fn view_planner<'a>(planner: &'a WeeklyPlannerState, p: Palette) -> Element<
         .padding([8, 14])
         .style(badge_style(p, true)),
         button(
-            text("↺ Plan par Défaut")
+            text("↺ Restituere Ordinem Pristinum")
                 .font(SANS_SEMIBOLD)
                 .size(13)
                 .shaping(text::Shaping::Advanced),
@@ -60,12 +57,12 @@ pub fn view_planner<'a>(planner: &'a WeeklyPlannerState, p: Palette) -> Element<
 
     let daily_banner = container(
         row![
-            text("✦ Tous les jours (Quotidie) :")
+            text("✦ Quotidie :")
                 .font(SANS_SEMIBOLD)
                 .size(14)
                 .color(p.accent)
                 .shaping(text::Shaping::Advanced),
-            text("🏛️ Latin (Lingua Latina)   •   📜 Grec ancien (Lingua Graeca Antiqua)")
+            text("🏛️ Lingua Latina   •   📜 Lingua Graeca Antiqua")
                 .font(SANS_REGULAR)
                 .size(14)
                 .color(p.text_main)
@@ -78,7 +75,6 @@ pub fn view_planner<'a>(planner: &'a WeeklyPlannerState, p: Palette) -> Element<
     .padding([14, 20])
     .style(card_style(p, 10.0));
 
-    // Grille fluide des 7 jours (cartes de largeur 330px avec retour à la ligne automatique)
     let cards: Vec<Element<'a, Message>> = planner
         .schedule
         .iter()
@@ -110,25 +106,17 @@ pub fn view_planner<'a>(planner: &'a WeeklyPlannerState, p: Palette) -> Element<
 
 fn view_day_card<'a>(day: &'a DayPlan, p: Palette) -> Element<'a, Message> {
     let status_label = if day.completed {
-        "✓ Fait"
+        "✓ Perfectum"
     } else {
-        "○ À faire"
+        "○ Agendum"
     };
 
     let card_header = row![
-        column![
-            text(&day.day_name_french)
-                .font(SERIF_BOLD)
-                .size(20)
-                .color(p.accent)
-                .shaping(text::Shaping::Advanced),
-            text(&day.day_name_latin)
-                .font(SANS_REGULAR)
-                .size(12)
-                .color(p.text_muted)
-                .shaping(text::Shaping::Advanced),
-        ]
-        .spacing(2),
+        text(&day.day_name_latin)
+            .font(SERIF_BOLD)
+            .size(21)
+            .color(p.accent)
+            .shaping(text::Shaping::Advanced),
         horizontal_space(),
         button(
             text(status_label)
@@ -144,16 +132,16 @@ fn view_day_card<'a>(day: &'a DayPlan, p: Palette) -> Element<'a, Message> {
     .align_y(Alignment::Center);
 
     let mut lang_badges: Vec<Element<'a, Message>> = vec![
-        small_badge("🏛️ Latin", true, p),
-        small_badge("📜 Grec A.", true, p),
+        small_badge("🏛️ Lingua Latina", true, p),
+        small_badge("📜 Lingua Graeca Antiqua", true, p),
     ];
 
     for code in &day.languages {
         if code == "revisions" {
-            lang_badges.push(small_badge("📚 Révisions", false, p));
+            lang_badges.push(small_badge("📚 Recognitio Generalis", false, p));
         } else if let Some(info) = get_language(code) {
             lang_badges.push(small_badge(
-                format!("{} {}", info.flag_emoji, info.name_french),
+                format!("{} {}", info.flag_emoji, info.name_latin),
                 false,
                 p,
             ));
@@ -165,7 +153,7 @@ fn view_day_card<'a>(day: &'a DayPlan, p: Palette) -> Element<'a, Message> {
     let note_val = day.custom_notes.as_deref().unwrap_or("");
     let day_id = day.day_id;
 
-    let note_input = text_input("Objectif du jour...", note_val)
+    let note_input = text_input("Propositum diei scribe...", note_val)
         .on_input(move |new_note| Message::UpdatePlannerNote(day_id, new_note))
         .size(13)
         .padding([7, 10])

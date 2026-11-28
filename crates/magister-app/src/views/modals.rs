@@ -274,7 +274,7 @@ fn view_generate_modal<'a>(
     is_busy: bool,
     p: Palette,
 ) -> Element<'a, Message> {
-    let header = modal_header("Generare Novum Textum (Gemini)", is_busy, p);
+    let header = modal_header("Generare Novum Textum", is_busy, p);
     let sources = LanguageChoice::sources();
     let targets = LanguageChoice::targets();
 
@@ -412,10 +412,17 @@ fn view_merge_modal<'a>(
         let checked = selected_ids.contains(&t.id);
         let id_clone = t.id.clone();
         select_col = select_col.push(
-            checkbox(format!("{} ({})", t.title, t.author), checked)
-                .on_toggle(move |val| Message::ToggleMergeSelection(id_clone.clone(), val))
-                .size(16)
-                .text_size(13),
+            row![
+                checkbox("", checked)
+                    .on_toggle(move |val| Message::ToggleMergeSelection(id_clone.clone(), val))
+                    .size(16),
+                text(format!("{} ({})", t.title, t.author))
+                    .font(SANS_REGULAR)
+                    .size(13)
+                    .shaping(text::Shaping::Advanced),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
         );
     }
 
@@ -449,17 +456,25 @@ fn view_merge_modal<'a>(
                         .size(12)
                         .shaping(text::Shaping::Advanced),
                     horizontal_space(),
-                    button(text("↑").size(11))
-                        .on_press_maybe((idx > 0).then_some(Message::MoveMergeItemUp(idx)))
-                        .style(btn_secondary(p))
-                        .padding([2, 7]),
-                    button(text("↓").size(11))
-                        .on_press_maybe(
-                            (idx + 1 < selected_ids.len())
-                                .then_some(Message::MoveMergeItemDown(idx))
-                        )
-                        .style(btn_secondary(p))
-                        .padding([2, 7]),
+                    button(
+                        text("↑")
+                            .size(12)
+                            .shaping(text::Shaping::Advanced)
+                    )
+                    .on_press_maybe((idx > 0).then_some(Message::MoveMergeItemUp(idx)))
+                    .style(btn_secondary(p))
+                    .padding([2, 7]),
+                    button(
+                        text("↓")
+                            .size(12)
+                            .shaping(text::Shaping::Advanced)
+                    )
+                    .on_press_maybe(
+                        (idx + 1 < selected_ids.len())
+                            .then_some(Message::MoveMergeItemDown(idx))
+                    )
+                    .style(btn_secondary(p))
+                    .padding([2, 7]),
                 ]
                 .spacing(4)
                 .align_y(Alignment::Center),
@@ -574,10 +589,15 @@ fn modal_header<'a>(title: &'static str, is_busy: bool, p: Palette) -> Element<'
                 .color(p.accent)
                 .shaping(text::Shaping::Advanced),
             horizontal_space(),
-            button(text("✕").size(14))
-                .on_press_maybe((!is_busy).then_some(Message::CloseModal))
-                .style(btn_secondary(p))
-                .padding([4, 9]),
+            button(
+                text("×")
+                    .font(SANS_SEMIBOLD)
+                    .size(18)
+                    .shaping(text::Shaping::Advanced),
+            )
+            .on_press_maybe((!is_busy).then_some(Message::CloseModal))
+            .style(btn_secondary(p))
+            .padding([2, 10]),
         ]
         .align_y(Alignment::Center),
     )

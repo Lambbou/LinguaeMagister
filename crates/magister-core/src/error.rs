@@ -1,24 +1,24 @@
 use thiserror::Error;
 
-/// Erreurs unifiées du noyau `magister-core`.
+/// Erreurs unifiées du noyau `magister-core` (messages d'interface en latin).
 #[derive(Debug, Error)]
 pub enum MagisterError {
-    #[error("Erreur d'entrée/sortie : {0}")]
+    #[error("Errore legendi vel scribendi : {0}")]
     Io(#[from] std::io::Error),
 
-    #[error("Erreur de sérialisation JSON : {0}")]
+    #[error("Tabula JSON invalida : {0}")]
     Json(#[from] serde_json::Error),
 
-    #[error("Erreur SQLite : {0}")]
+    #[error("Errore tabulae SQLite : {0}")]
     Sqlite(#[from] rusqlite::Error),
 
-    #[error("Erreur réseau HTTP : {0}")]
+    #[error("Errore communicationis HTTP : {0}")]
     Http(#[from] reqwest::Error),
 
     #[error("Clavis API non inventa est in ambitu vel .env.local.")]
     MissingApiKey,
 
-    #[error("Erreur API Gemini (HTTP {status}) : {message}")]
+    #[error("Errore ab API Gemini (HTTP {status}) : {message}")]
     GeminiApi { status: u16, message: String },
 
     #[error("Nulla responsio a Gemini accepta est ({0})")]
@@ -27,7 +27,7 @@ pub enum MagisterError {
     #[error("Textus non inventus est ({0})")]
     NotFound(String),
 
-    #[error("Validation échouée : {0}")]
+    #[error("Actio irrita : {0}")]
     Validation(String),
 }
 

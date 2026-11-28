@@ -16,27 +16,29 @@ use crate::theme::{
 };
 use crate::Message;
 
-/// Vue interactive partagée pour `Ludus Declinationum` (400 questions) et `Ludus Conjugationum` (500 questions).
+fn roman_box(box_num: u8) -> &'static str {
+    match box_num {
+        1 => "I",
+        2 => "II",
+        3 => "III",
+        4 => "IV",
+        _ => "V",
+    }
+}
+
+/// Vue interactive partagée pour `Ludus Declinationum` et `Ludus Conjugationum` (interface 100 % en latin).
 pub fn view_quiz<'a>(
     session: &'a QuizSession,
     leitner_state: &'a LeitnerState,
     p: Palette,
 ) -> Element<'a, Message> {
     let kind = session.kind;
-    let (title_str, hint_toggle_open, hint_prefix) = match kind {
-        ExerciseKind::Declension => (
-            "Ludus Declinationum (Système Leitner)",
-            "Monstrare Indicium (Indice déclinaison)",
-            "Déclinaison attendue",
-        ),
-        ExerciseKind::Conjugation => (
-            "Ludus Conjugationum (Système Leitner)",
-            "Monstrare Indicium (Indice conjugaison)",
-            "Conjugaison attendue",
-        ),
+    let title_str = match kind {
+        ExerciseKind::Declension => "Ludus Declinationum",
+        ExerciseKind::Conjugation => "Ludus Conjugationum",
     };
 
-    // En-tête + Score
+    // En-tête + Score en latin
     let header = row![
         column![
             text(title_str)
@@ -44,7 +46,7 @@ pub fn view_quiz<'a>(
                 .size(32)
                 .color(p.accent)
                 .shaping(text::Shaping::Advanced),
-            text("Session de 10 questions choisies selon l'algorithme de répétition espacée.")
+            text("Sessio decem quaestionum secundum ordinem memoriae selectarum.")
                 .font(SANS_REGULAR)
                 .size(14)
                 .color(p.text_muted)
@@ -54,14 +56,16 @@ pub fn view_quiz<'a>(
         horizontal_space(),
         container(
             column![
-                text("PUNCTUS")
+                text("PUNCTUM")
                     .font(SANS_SEMIBOLD)
                     .size(10)
-                    .color(p.text_muted),
+                    .color(p.text_muted)
+                    .shaping(text::Shaping::Advanced),
                 text(format!("{} / 100", session.score))
                     .font(SANS_SEMIBOLD)
                     .size(20)
-                    .color(p.accent),
+                    .color(p.accent)
+                    .shaping(text::Shaping::Advanced),
             ]
             .spacing(1)
             .align_x(Alignment::Center),
@@ -72,7 +76,7 @@ pub fn view_quiz<'a>(
     .align_y(Alignment::Center)
     .width(Length::Fill);
 
-    // Onglets de sélection de langue
+    // Onglets de sélection de langue en latin
     let langs: Vec<&'static LanguageInfo> = match kind {
         ExerciseKind::Declension => declension_languages().collect(),
         ExerciseKind::Conjugation => conjugation_languages().collect(),
@@ -83,7 +87,7 @@ pub fn view_quiz<'a>(
         .map(|lang| {
             let is_active = session.language_code.eq_ignore_ascii_case(lang.code);
             let btn = button(
-                text(format!("{} {}", lang.flag_emoji, lang.name_french))
+                text(format!("{} {}", lang.flag_emoji, lang.name_latin))
                     .font(SANS_SEMIBOLD)
                     .size(13)
                     .shaping(text::Shaping::Advanced),
@@ -101,20 +105,20 @@ pub fn view_quiz<'a>(
 
     let lang_bar = row(lang_buttons).spacing(8).wrap();
 
-    // Barre de distribution des 5 boîtes Leitner
+    // Barre des 5 Arcae Memoriae en latin
     let stats = session.box_stats;
     let leitner_bar = container(
         row![
-            text("📦 Boîtes Leitner :")
+            text("Arcae Memoriae :")
                 .font(SANS_SEMIBOLD)
                 .size(13)
                 .color(p.text_muted)
                 .shaping(text::Shaping::Advanced),
-            box_pill(format!("B1 : {}", stats.box1), 1, p),
-            box_pill(format!("B2 : {}", stats.box2), 2, p),
-            box_pill(format!("B3 : {}", stats.box3), 3, p),
-            box_pill(format!("B4 : {}", stats.box4), 4, p),
-            box_pill(format!("B5 (Maîtrisé) : {}", stats.box5), 5, p),
+            box_pill(format!("Arca I : {}", stats.box1), 1, p),
+            box_pill(format!("Arca II : {}", stats.box2), 2, p),
+            box_pill(format!("Arca III : {}", stats.box3), 3, p),
+            box_pill(format!("Arca IV : {}", stats.box4), 4, p),
+            box_pill(format!("Arca V (Percepta) : {}", stats.box5), 5, p),
             horizontal_space(),
             button(
                 text("↺ Nova Sessio")
@@ -133,23 +137,19 @@ pub fn view_quiz<'a>(
     .padding([10, 16])
     .style(card_style(p, 8.0));
 
-    // Carte principale : Fin de session OU Question courante
     let arena_card: Element<'a, Message> = if session.game_over {
         view_game_over_card(kind, session.score, p)
     } else if let Some(current) = session.current_question() {
-        view_question_card(
-            session,
-            current,
-            leitner_state,
-            hint_toggle_open,
-            hint_prefix,
-            p,
-        )
+        view_question_card(session, current, leitner_state, p)
     } else {
-        container(text("Nullae quaestiones inventae sunt.").size(16))
-            .padding(32)
-            .style(card_style(p, 12.0))
-            .into()
+        container(
+            text("Nullae quaestiones inventae sunt.")
+                .size(16)
+                .shaping(text::Shaping::Advanced),
+        )
+        .padding(32)
+        .style(card_style(p, 12.0))
+        .into()
     };
 
     let content = container(
@@ -176,27 +176,27 @@ pub fn view_quiz<'a>(
 
 fn view_game_over_card<'a>(kind: ExerciseKind, score: u32, p: Palette) -> Element<'a, Message> {
     let icon = match kind {
-        ExerciseKind::Declension => "🏆",
+        ExerciseKind::Declension => "🏛️",
         ExerciseKind::Conjugation => "⚔️",
     };
 
     container(
         column![
             text(icon).size(44).shaping(text::Shaping::Advanced),
-            text("Finis Sessionis! (Session de 10 questions terminée)")
+            text("Finis Sessionis!")
                 .font(SERIF_BOLD)
-                .size(28)
+                .size(30)
                 .color(p.text_main)
                 .shaping(text::Shaping::Advanced),
-            text(format!("Score obtenu : {score} / 100 points"))
+            text(format!("Summa punctorum : {score} / 100"))
                 .font(SANS_SEMIBOLD)
                 .size(18)
                 .color(p.accent)
                 .shaping(text::Shaping::Advanced),
             container(
                 text(
-                    "Les questions réussies ont été promues dans la boîte Leitner supérieure. \
-                     Les erreurs sont revenues en Boîte 1 pour révision prioritaire !"
+                    "Quaestiones recte solutae in arcam superiorem promotae sunt; \
+                     errata vero in Arcam I ad recognitionem redierunt."
                 )
                 .font(SANS_REGULAR)
                 .size(14)
@@ -208,7 +208,7 @@ fn view_game_over_card<'a>(kind: ExerciseKind, score: u32, p: Palette) -> Elemen
             .style(badge_style(p, true)),
             vertical_space().height(6),
             button(
-                text("↺ Nouvelle Session (10 Questions)")
+                text("↺ Incipe Novam Sessionem")
                     .font(SANS_SEMIBOLD)
                     .size(14)
                     .shaping(text::Shaping::Advanced),
@@ -230,15 +230,13 @@ fn view_question_card<'a>(
     session: &'a QuizSession,
     current: &'a GrammarExercise,
     leitner_state: &'a LeitnerState,
-    hint_toggle_open: &'static str,
-    hint_prefix: &'static str,
     p: Palette,
 ) -> Element<'a, Message> {
     let kind = session.kind;
     let diff_label = match current.difficulty {
-        Difficulty::Beginner => "Tiro (Débutant)",
-        Difficulty::Intermediate => "Medius (Intermédiaire)",
-        Difficulty::Advanced => "Peritus (Avancé)",
+        Difficulty::Beginner => "Tiro",
+        Difficulty::Intermediate => "Medius",
+        Difficulty::Advanced => "Peritus",
     };
 
     let current_box = get_question_box(leitner_state, &current.id);
@@ -246,7 +244,7 @@ fn view_question_card<'a>(
 
     let meta_top = row![
         text(format!(
-            "{}  •  {}  •  Lemma : {}",
+            "{}  •  Gradus : {}  •  Lemma : {}",
             current.category, diff_label, current.target_lemma
         ))
         .font(SANS_SEMIBOLD)
@@ -254,17 +252,17 @@ fn view_question_card<'a>(
         .color(p.text_muted)
         .shaping(text::Shaping::Advanced),
         horizontal_space(),
-        box_pill(format!("📦 Boîte {current_box}"), current_box, p),
+        box_pill(format!("Arca {}", roman_box(current_box)), current_box, p),
         text(format!("Quaestio {} / {total_q}", session.current_index + 1))
             .font(SANS_SEMIBOLD)
             .size(12)
-            .color(p.text_muted),
+            .color(p.text_muted)
+            .shaping(text::Shaping::Advanced),
     ]
     .spacing(10)
     .align_y(Alignment::Center)
     .width(Length::Fill);
 
-    // Phrase classique à trou rendue mot par mot avec `WrappingRow`
     let sentence_row = view_sentence_with_blank(current, session.show_result, p);
 
     let translation_line = container(
@@ -277,11 +275,10 @@ fn view_question_card<'a>(
     .width(Length::Fill)
     .center_x(Length::Fill);
 
-    // Indice grammatical commutable
     let hint_btn_label = if session.show_hint {
         "Occultare Indicium"
     } else {
-        hint_toggle_open
+        "Monstrare Indicium"
     };
 
     let mut hint_section = column![
@@ -302,7 +299,7 @@ fn view_question_card<'a>(
     if session.show_hint {
         hint_section = hint_section.push(
             container(
-                text(format!("💡 {hint_prefix} : {}", current.grammatical_target))
+                text(format!("Indicium Grammaticum : {}", current.grammatical_target))
                     .font(SANS_SEMIBOLD)
                     .size(13)
                     .color(p.accent)
@@ -313,7 +310,6 @@ fn view_question_card<'a>(
         );
     }
 
-    // Grille QCM 2x2
     let qcm_grid = view_qcm_grid(session, current, p);
 
     let mut card_col = column![
@@ -329,16 +325,16 @@ fn view_question_card<'a>(
     .spacing(14)
     .width(Length::Fill);
 
-    // Boîte d'explication grammaticale après réponse
     if session.show_result {
         let is_correct = session.selected_option == Some(current.correct_index);
         let verdict = if is_correct {
+            let promoted = session.last_promoted_box.unwrap_or(current_box);
             format!(
                 "✓ Recte! (+10 puncta — Promotum in Arcam {})",
-                session.last_promoted_box.unwrap_or(current_box)
+                roman_box(promoted)
             )
         } else {
-            "✕ Erratum — Quaestio in Arcam 1 restituta est.".to_string()
+            "× Erratum — Quaestio in Arcam I restituta est.".to_string()
         };
 
         let next_label = if session.current_index + 1 >= total_q {

@@ -1,14 +1,15 @@
-use iced::widget::{button, container, horizontal_space, image, row, text};
+use iced::widget::{button, container, horizontal_space, row, svg, text};
 use iced::{Alignment, Element, Length};
 
 use crate::state::ActiveTab;
 use crate::theme::{
-    app_logo_handle, btn_nav_tab, btn_secondary, surface_sidebar, Palette, ThemeMode,
+    btn_nav_tab, btn_secondary, header_logo_svg, surface_sidebar, Palette, ThemeMode,
     SANS_SEMIBOLD, SERIF_BOLD,
 };
 use crate::Message;
 
-/// Barre de navigation globale supérieure en langue latine.
+/// Barre de navigation globale supérieure intégralement en langue latine,
+/// arborant le sceau vectoriel SVG *Sigillum Aldinum* (netteté parfaite à toute résolution DPI).
 pub fn view_global_header<'a>(
     active_tab: ActiveTab,
     theme_mode: ThemeMode,
@@ -16,9 +17,9 @@ pub fn view_global_header<'a>(
 ) -> Element<'a, Message> {
     let brand = button(
         row![
-            image(app_logo_handle())
-                .width(Length::Fixed(32.0))
-                .height(Length::Fixed(32.0)),
+            svg(header_logo_svg())
+                .width(Length::Fixed(36.0))
+                .height(Length::Fixed(36.0)),
             text("Linguae Magister")
                 .font(SERIF_BOLD)
                 .size(21)
@@ -58,8 +59,8 @@ pub fn view_global_header<'a>(
     .align_y(Alignment::Center);
 
     let mode_label = match theme_mode {
-        ThemeMode::ParchmentLight => "Nox ( Obscurus )",
-        ThemeMode::CopperDark => "Lux ( Clarus )",
+        ThemeMode::ParchmentLight => "Nox",
+        ThemeMode::CopperDark => "Lux",
     };
 
     let theme_btn = button(
@@ -70,7 +71,7 @@ pub fn view_global_header<'a>(
     )
     .on_press(Message::ToggleTheme)
     .style(btn_secondary(palette))
-    .padding([6, 12]);
+    .padding([6, 14]);
 
     container(
         row![brand, horizontal_space(), tabs, horizontal_space(), theme_btn]
@@ -78,7 +79,7 @@ pub fn view_global_header<'a>(
             .padding([0, 20]),
     )
     .width(Length::Fill)
-    .height(Length::Fixed(60.0))
+    .height(Length::Fixed(62.0))
     .align_y(Alignment::Center)
     .style(surface_sidebar(palette))
     .into()
