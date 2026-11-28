@@ -88,9 +88,9 @@ LinguaeMagister/
 - [x] Persistance `DualStorage` (`SqliteStorage` via `rusqlite` bundled + `JsonFileStorage` fallback), *seeding* initial (`De_Oratore_1.json`) et scan récursif de `data/` au démarrage.
 - [x] Tests unitaires et tests d'intégration complets sur le corpus réel (`cargo test` & `cargo clippy -- -D warnings` au vert).
 
-### Phase 2 — Intégration IA Gemini (`magister-core::gemini`)
-- [ ] Résolution multi-sources de `GEMINI_API_KEY` (env et `.env.local`).
-- [ ] Client asynchrone `reqwest` vers `gemini-2.5-flash` avec `responseSchema` (création, continuation *Generare sequentia*, et ajout de gloses par lots).
+### Phase 2 — Intégration IA Gemini (`magister-core::gemini`) *(Terminée)*
+- [x] Résolution multi-sources de `GEMINI_API_KEY` (env et `.env.local` clé brute ou `KEY=VAL`, masquée dans `Debug` et transmise par en-tête sensible `x-goog-api-key`).
+- [x] Client asynchrone `reqwest` vers `gemini-2.5-flash` avec `responseSchema` (création, continuation *Generare sequentia*, et ajout de gloses par lots avec resynchronisation résiliente).
 
 ### Phase 3 — Socle Desktop `Iced`, Spike Typographique & Lecteur Interlinéaire (`magister-app`)
 - [ ] Jalon 3.0 (Spike Typographique Go/No-Go) sur *Cardo*, grec polytonique et `WrappingRow` interlinéaire zéro *layout shift* (avec réversibilité vers `Dioxus Desktop`).

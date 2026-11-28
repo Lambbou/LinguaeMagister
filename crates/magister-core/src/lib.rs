@@ -7,9 +7,11 @@
 //! - [`leitner`] : Algorithme de répétition espacée à 5 boîtes et tirage pondéré de sessions de 10 questions
 //! - [`exercises`] : Banque embarquée et validée des 900 exercices de déclinaisons et conjugaisons
 //! - [`storage`] : Persistance hybride `DualStorage` (`SqliteStorage` via `rusqlite` bundled + `JsonFileStorage` fallback)
+//! - [`gemini`] : Client asynchrone Google Gemini (`Structured Outputs` : génération, continuation et gloses par lots)
 
 pub mod error;
 pub mod exercises;
+pub mod gemini;
 pub mod languages;
 pub mod leitner;
 pub mod models;
@@ -18,6 +20,7 @@ pub mod text_ops;
 
 pub use error::{MagisterError, Result};
 pub use exercises::ExerciseBank;
+pub use gemini::{GeminiClient, GenerateTextRequest};
 pub use languages::{get_language, get_language_label, LanguageInfo, LANGUAGES};
 pub use leitner::{LeitnerBoxStats, LeitnerState};
 pub use models::{
