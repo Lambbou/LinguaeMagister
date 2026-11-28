@@ -12,6 +12,18 @@ pub enum MagisterError {
     #[error("Erreur SQLite : {0}")]
     Sqlite(#[from] rusqlite::Error),
 
+    #[error("Erreur réseau HTTP : {0}")]
+    Http(#[from] reqwest::Error),
+
+    #[error("Clavis API non inventa est in ambitu vel .env.local.")]
+    MissingApiKey,
+
+    #[error("Erreur API Gemini (HTTP {status}) : {message}")]
+    GeminiApi { status: u16, message: String },
+
+    #[error("Nulla responsio a Gemini accepta est ({0})")]
+    EmptyAiResponse(String),
+
     #[error("Textus non inventus est ({0})")]
     NotFound(String),
 
