@@ -1,4 +1,19 @@
-node_modules
+# Rust / Cargo
+/target/
+**/*.rs.bk
+
+# Environment & Secrets
+.env
 .env.local
-.next
+.env.*.local
+
+# SQLite runtime files
+*.db-shm
+*.db-wal
+*.db-journal
+
+# Legacy Node.js / Next.js artifacts
+node_modules/
+.next/
 package-lock.json
+tsconfig.tsbuildinfo

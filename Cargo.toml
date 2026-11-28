@@ -1,0 +1,12 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/magister-core",
+]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2021"
+license = "MIT"
+authors = ["LinguaeMagister Contributors"]
+repository = "https://github.com/LinguaeMagister"
