@@ -23,6 +23,7 @@ pub struct ReaderViewProps<'a> {
     pub is_busy: bool,
     pub busy_label: Option<&'a str>,
     pub status_error: Option<&'a str>,
+    pub status_notice: Option<&'a str>,
     pub palette: Palette,
 }
 
@@ -62,6 +63,28 @@ pub fn view_reader<'a>(props: ReaderViewProps<'a>) -> Element<'a, Message> {
         right_col = right_col.push(banner);
     }
 
+    if let Some(notice) = props.status_notice {
+        let banner = container(
+            row![
+                text(notice)
+                    .font(SANS_SEMIBOLD)
+                    .size(13)
+                    .color(p.success)
+                    .shaping(text::Shaping::Advanced),
+                horizontal_space(),
+                button(text("Dimittere").size(12))
+                    .on_press(Message::DismissNotice)
+                    .style(btn_secondary(p))
+                    .padding([4, 10]),
+            ]
+            .align_y(Alignment::Center),
+        )
+        .width(Length::Fill)
+        .padding([10, 20])
+        .style(card_style(p, 0.0));
+        right_col = right_col.push(banner);
+    }
+
     right_col = right_col.push(reading_body);
 
     row![sidebar, container(right_col).style(surface_main(p))]
@@ -76,6 +99,31 @@ fn view_sidebar<'a>(
     is_busy: bool,
     p: Palette,
 ) -> Element<'a, Message> {
+    let archive_actions = row![
+        button(
+            text("↑ Exportare (.zip)")
+                .font(SANS_SEMIBOLD)
+                .size(12)
+                .shaping(text::Shaping::Advanced),
+        )
+        .width(Length::Fill)
+        .padding([6, 8])
+        .on_press_maybe((!is_busy && !texts.is_empty()).then_some(Message::OpenExportModal))
+        .style(btn_secondary(p)),
+        button(
+            text("↓ Importare (.zip)")
+                .font(SANS_SEMIBOLD)
+                .size(12)
+                .shaping(text::Shaping::Advanced),
+        )
+        .width(Length::Fill)
+        .padding([6, 8])
+        .on_press_maybe((!is_busy).then_some(Message::OpenArchiveImportModal))
+        .style(btn_secondary(p)),
+    ]
+    .spacing(8)
+    .width(Length::Fill);
+
     let header = container(
         column![
             text("Index Textuum")
@@ -88,11 +136,13 @@ fn view_sidebar<'a>(
                 .size(12)
                 .color(p.text_muted)
                 .shaping(text::Shaping::Advanced),
+            vertical_space().height(6),
+            archive_actions,
         ]
         .spacing(3),
     )
     .width(Length::Fill)
-    .padding([18, 20]);
+    .padding([16, 18]);
 
     let list_content: Element<'a, Message> = if texts.is_empty() {
         container(

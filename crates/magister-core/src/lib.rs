@@ -9,6 +9,7 @@
 //! - [`storage`] : Persistance hybride `DualStorage` (`SqliteStorage` via `rusqlite` bundled + `JsonFileStorage` fallback)
 //! - [`gemini`] : Client asynchrone Google Gemini (`Structured Outputs` : génération, continuation et gloses par lots)
 
+pub mod archive;
 pub mod error;
 pub mod exercises;
 pub mod gemini;
@@ -21,6 +22,12 @@ pub mod storage;
 pub mod text_ops;
 pub mod updater;
 
+pub use archive::{
+    ensure_zip_extension, export_all_texts_to_zip, export_documents_to_zip_bytes,
+    export_texts_to_zip, import_texts_from_zip, import_texts_from_zip_bytes, inspect_text_archive,
+    parse_documents_from_zip_bytes, ArchiveConflictPolicy, ArchiveExportReport,
+    ArchiveImportReport, ArchiveInspection,
+};
 pub use error::{MagisterError, Result};
 pub use exercises::ExerciseBank;
 pub use gemini::{GeminiClient, GenerateTextRequest, ImagePayload, OcrImportRequest};

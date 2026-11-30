@@ -60,13 +60,15 @@ La barre supérieure affiche le sceau vectoriel ***Sigillum Aldinum***, les 6 ac
 
 1. **`Atrium` (Portail d'accueil)** : Vue synthétique affichant le nombre de textes conservés, la date romaine du jour (`a.U.c.`), le taux d'accomplissement hebdomadaire et les exercices maîtrisés (`Arca V`).
 2. **`Lectio Litterarum` (Lecteur interlinéaire & Bibliothèque)** :
-   * **`Index Textuum` (Bandeau gauche)** : Liste des œuvres, langue source, compteur de mots, badge `INTERLINEARIA`, modification (`✎`) et suppression (`×`).
+   * **`Index Textuum` (Bandeau gauche)** : Liste des œuvres, langue source, compteur de mots, badge `INTERLINEARIA`, modification (`✎`), suppression (`×`), ainsi que l'**export (`↑ Exportare (.zip)`)** de tout ou partie de la bibliothèque et l'**import (`↓ Importare (.zip)`)** d'archives `.zip`.
    * **Zone de lecture centrale** : Affiche chaque mot en police **Cardo** au-dessus de sa glose en rouge terre cuite (**Outfit**), avec réglage de corps (`A-` / `A+`).
    * **`Monstrare / Occultare Interlinearia`** : Masque ou révèle instantanément les gloses par transparence chromatique sans déplacer un seul mot d'un pixel.
    * **`+ Importare Textum` & `📷 Ex Imaginibus`** :
      * *Textus Crudus* : collage d'un texte brut segmenté automatiquement.
      * *Fasciculus JSON* : import d'un fichier `.json` structuré.
+     * *📦 Archivum ZIP* : import groupé d'une archive `.zip` préalablement exportée, avec aperçu immédiat des textes détectés et choix de remplacement ou conservation des textes déjà présents (même `ID`).
      * *Ex Imaginibus* : sélection d'une ou plusieurs photographies de pages (y compris d'éditions anciennes avec ligatures et césures), choix de la langue source, choix de la langue d'interligne et consignes particulières optionnelles au LLM pour produire un seul texte unifié et glosé en base.
+   * **`↑ Exportare Textus (.zip)`** : Sélection en un clic de toute la base (`Eligere Omnes`), du seul texte courant (`Solum Praesentem`) ou d'un sous-ensemble personnalisé de textes pour générer une archive `.zip` contenant les fichiers `.json` complets (texte et gloses interlinéaires).
    * **`✦ Generare Novum` / `Generare sequentia` / `Addere Interlinearia`** : Création d'un texte inédit, prolongation stylistique d'un texte existant, ou génération de gloses par lots résilients via `gemini-2.5-flash`.
    * **`⇄ Fondere Textus`** : Fusion ordonnée de deux ou plusieurs textes en un seul document.
 3. **`Ordo Hebdomadalis` (Planificateur sur 7 jours)** : Suivi quotidien (*Dies Lunae* à *Dies Solis*) avec Latin et Grec ancien chaque jour, objectifs éditables et sauvegarde instantanée.

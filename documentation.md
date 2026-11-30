@@ -57,6 +57,7 @@ LinguaeMagister/
 │   ├── magister-core/                # Bibliothèque métier pure (100 % indépendante de l'UI)
 │   │   ├── src/
 │   │   │   ├── lib.rs
+│   │   │   ├── archive.rs            # Export sélectif/complet et import d'archives .zip de textes JSON
 │   │   │   ├── error.rs              # MagisterError unifié (messages latins)
 │   │   │   ├── models.rs             # TextDocument, Paragraph, Token, WeeklyPlannerState, GrammarExercise
 │   │   │   ├── languages.rs          # Catalogue des 7 langues (lat, grc, deu, ita, ell, fra, eng)
@@ -72,6 +73,7 @@ LinguaeMagister/
 │   │   │       ├── sqlite.rs         # Backend rusqlite bundled + migrations PRAGMA user_version + backups
 │   │   │       └── json_fs.rs        # Backend de secours sur fichiers JSON
 │   │   └── tests/
+│   │       ├── archive_export_import.rs # Tests export partiel/complet, import .zip, CRC-32 & conflits
 │   │       ├── integration_corpus.rs # Tests corpus, DualStorage, Leitner et Fasti Romani
 │   │       ├── gemini_client.rs      # Tests génération, gloses par lots et import OCR multi-images
 │   │       └── packaging_and_updates.rs # Tests chemins OS, migrations/backups SQLite et SHA-256 updater
@@ -120,6 +122,9 @@ Afin qu'un installateur ou une mise à jour ne puisse jamais écraser les donné
 3. **Protection anti-rétrogradation** : si `user_version > CURRENT_SCHEMA_VERSION`, `SqliteStorage` lève `MagisterError::DatabaseNewerThanApp` sans modifier un seul octet du fichier.
 4. **Corpus officiel embarqué & idempotent (`EMBEDDED_CORPUS` + `seeded_items`)** : les 3 textes de référence (*Cicéron*, *Ennius*, *Ἡ κόρη καὶ ἡ κίσσα*) sont compilés dans le binaire. Au premier lancement sur un poste vierge, ils sont insérés et marqués dans `seeded_items`. Si l'utilisateur supprime ensuite l'un de ces textes, une mise à jour ultérieure ne le réinsérera jamais, tandis que tout *nouveau* texte officiel ajouté dans une future version sera importé automatiquement.
 5. **Mode secours (`JsonFileStorage`)** : bascule transparente sur fichiers JSON (`texts/*.json`, `planner.json`, `leitner.json`, `seeded_items.json`) si SQLite ne peut pas être ouvert.
+6. **Export et import d'archives `.zip` (`archive.rs`)** :
+   - **Export sélectif ou complet** (`export_texts_to_zip`, `export_all_texts_to_zip`) : génère une archive PKZIP standard (compression DEFLATE via `flate2` + somme de contrôle `crc32fast` + drapeau UTF-8) contenant un fichier `.json` formaté pour chaque texte sélectionné.
+   - **Aperçu et import sécurisé** (`inspect_text_archive`, `import_texts_from_zip`) : lecture via le répertoire central (*Central Directory*) compatible *Stored* (`0`) et *Deflate* (`8`), vérification stricte du CRC-32, protection contre les *zip bombs* et traversées de chemin, avec politique au choix en cas d'identifiant déjà présent (`ArchiveConflictPolicy::Overwrite` ou `SkipExisting`).
 
 ### 3.4 Système Leitner & Banque de 900 Exercices (`leitner.rs`, `exercises.rs`)
 Les 9 fichiers JSON de `data/exercises/` (400 déclinaisons et 500 conjugaisons) sont intégrés à la compilation via `include_str!` et validés structurellement :

@@ -6,6 +6,7 @@ use iced::widget::{
 };
 use iced::{Alignment, Background, Element, Length};
 
+use magister_core::languages::get_language_label;
 use magister_core::{AppStorageLayout, TextSummary, UpdateInfo, APP_VERSION};
 
 use crate::state::{ActiveModal, ImportMode, LanguageChoice};
@@ -18,6 +19,7 @@ use crate::Message;
 pub struct ModalViewProps<'a> {
     pub modal: &'a ActiveModal,
     pub texts: &'a [TextSummary],
+    pub selected_text_id: Option<&'a str>,
     pub raw_import_editor: &'a text_editor::Content,
     pub ocr_instructions_editor: &'a text_editor::Content,
     pub generate_prompt_editor: &'a text_editor::Content,
@@ -40,6 +42,9 @@ pub fn view_active_modal<'a>(props: ModalViewProps<'a>) -> Option<Element<'a, Me
             source_lang,
             target_lang,
             selected_json_path,
+            selected_zip_path,
+            zip_preview,
+            overwrite_existing,
             selected_image_paths,
             api_key_override,
             error,
@@ -50,12 +55,27 @@ pub fn view_active_modal<'a>(props: ModalViewProps<'a>) -> Option<Element<'a, Me
             *source_lang,
             *target_lang,
             selected_json_path.as_deref(),
+            selected_zip_path.as_deref(),
+            zip_preview,
+            *overwrite_existing,
+            props.texts,
             selected_image_paths,
             api_key_override,
             error.as_deref(),
             props.raw_import_editor,
             props.ocr_instructions_editor,
             props.has_env_api_key,
+            props.is_busy,
+            p,
+        ),
+        ActiveModal::Export {
+            selected_ids,
+            error,
+        } => view_export_modal(
+            props.texts,
+            props.selected_text_id,
+            selected_ids,
+            error.as_deref(),
             props.is_busy,
             p,
         ),
@@ -135,7 +155,11 @@ fn view_import_modal<'a>(
     source_lang: LanguageChoice,
     target_lang: LanguageChoice,
     selected_json_path: Option<&'a Path>,
-    selected_image_paths: &'a [ std::path::PathBuf ],
+    selected_zip_path: Option<&'a Path>,
+    zip_preview: &'a [TextSummary],
+    overwrite_existing: bool,
+    existing_texts: &'a [TextSummary],
+    selected_image_paths: &'a [std::path::PathBuf],
     api_key_override: &'a str,
     error: Option<&'a str>,
     raw_editor: &'a text_editor::Content,
@@ -146,6 +170,7 @@ fn view_import_modal<'a>(
 ) -> Element<'a, Message> {
     let modal_title = match mode {
         ImportMode::PhotoOcr => "Importare Textum ex Imaginibus",
+        ImportMode::ZipArchive => "Importare Archivum Textuum (.zip)",
         _ => "Importare Textum",
     };
     let header = modal_header(modal_title, is_busy, p);
@@ -175,6 +200,20 @@ fn view_import_modal<'a>(
         .padding([8, 10])
         .on_press_maybe((!is_busy).then_some(Message::SetImportMode(ImportMode::JsonFile)))
         .style(if mode == ImportMode::JsonFile {
+            Box::new(btn_primary(p)) as Box<dyn Fn(&_, _) -> _>
+        } else {
+            Box::new(btn_secondary(p))
+        }),
+        button(
+            text("📦 Archivum ZIP")
+                .font(SANS_SEMIBOLD)
+                .size(13)
+                .shaping(text::Shaping::Advanced)
+        )
+        .width(Length::Fill)
+        .padding([8, 10])
+        .on_press_maybe((!is_busy).then_some(Message::SetImportMode(ImportMode::ZipArchive)))
+        .style(if mode == ImportMode::ZipArchive {
             Box::new(btn_primary(p)) as Box<dyn Fn(&_, _) -> _>
         } else {
             Box::new(btn_secondary(p))
@@ -280,6 +319,107 @@ fn view_import_modal<'a>(
                     .center_x(Length::Fill)
                     .style(card_style(p, 8.0)),
                 );
+        }
+        ImportMode::ZipArchive => {
+            let file_desc = selected_zip_path
+                .map(|path| format!("Archivum delectum : {}", path.display()))
+                .unwrap_or_else(|| {
+                    "Nullum archivum .zip adhuc delectum est (elige archivum prius exportatum)."
+                        .to_string()
+                });
+
+            body = body
+                .push(vertical_space().height(4))
+                .push(
+                    container(
+                        column![
+                            button(
+                                text("Archivum ZIP elige...")
+                                    .font(SANS_SEMIBOLD)
+                                    .size(14)
+                                    .shaping(text::Shaping::Advanced)
+                            )
+                            .on_press_maybe((!is_busy).then_some(Message::PickImportZipFile))
+                            .style(btn_secondary(p))
+                            .padding([10, 18]),
+                            text(file_desc)
+                                .font(SANS_REGULAR)
+                                .size(12)
+                                .color(p.text_muted)
+                                .shaping(text::Shaping::Advanced),
+                        ]
+                        .spacing(8)
+                        .align_x(Alignment::Center),
+                    )
+                    .width(Length::Fill)
+                    .padding(18)
+                    .center_x(Length::Fill)
+                    .style(card_style(p, 8.0)),
+                );
+
+            if !zip_preview.is_empty() {
+                let mut preview_col = column![].spacing(6).width(Length::Fill);
+                for item in zip_preview {
+                    let already_present = existing_texts.iter().any(|t| t.id == item.id);
+                    let status_badge = container(
+                        text(if already_present {
+                            "IAM ADEST"
+                        } else {
+                            "NOVUS"
+                        })
+                        .font(SANS_SEMIBOLD)
+                        .size(10)
+                        .shaping(text::Shaping::Advanced),
+                    )
+                    .padding([2, 6])
+                    .style(badge_style(p, !already_present));
+
+                    preview_col = preview_col.push(
+                        row![
+                            text(format!(
+                                "• {} ({}, {} verba)",
+                                item.title, item.author, item.word_count
+                            ))
+                            .font(SANS_REGULAR)
+                            .size(12)
+                            .color(p.text_main)
+                            .width(Length::Fill)
+                            .shaping(text::Shaping::Advanced),
+                            status_badge,
+                        ]
+                        .spacing(8)
+                        .align_y(Alignment::Center),
+                    );
+                }
+
+                body = body
+                    .push(
+                        text(format!(
+                            "TEXTUS IN ARCHIVO INVENTI ({})",
+                            zip_preview.len()
+                        ))
+                        .font(SANS_SEMIBOLD)
+                        .size(11)
+                        .color(p.text_muted)
+                        .shaping(text::Shaping::Advanced),
+                    )
+                    .push(
+                        container(scrollable(preview_col).height(Length::Fixed(130.0)))
+                            .width(Length::Fill)
+                            .padding(10)
+                            .style(card_style(p, 8.0)),
+                    );
+            }
+
+            body = body.push(
+                checkbox(
+                    "Substituere textus iam praesentes (eodem ID)",
+                    overwrite_existing,
+                )
+                .on_toggle(Message::ImportZipOverwriteToggled)
+                .size(15)
+                .text_size(13),
+            );
         }
         ImportMode::PhotoOcr => {
             let sources = LanguageChoice::sources();
@@ -428,12 +568,15 @@ fn view_import_modal<'a>(
     let submit_label = match (mode, is_busy) {
         (ImportMode::PhotoOcr, true) => "Extrahitur & Glossatur...",
         (ImportMode::PhotoOcr, false) => "Extrahere & Glossare",
+        (ImportMode::ZipArchive, true) => "Importatur...",
+        (ImportMode::ZipArchive, false) => "Importare Archivum",
         (_, _) => "Servare",
     };
     let can_submit = !is_busy
         && match mode {
             ImportMode::PhotoOcr => !selected_image_paths.is_empty(),
             ImportMode::JsonFile => selected_json_path.is_some(),
+            ImportMode::ZipArchive => selected_zip_path.is_some() && !zip_preview.is_empty(),
             ImportMode::RawText => true,
         };
     let footer = modal_footer(submit_label, Message::SubmitImport, can_submit, p);
@@ -445,7 +588,179 @@ fn view_import_modal<'a>(
         horizontal_rule(1),
         footer
     ])
-    .width(Length::Fixed(610.0))
+    .width(Length::Fixed(650.0))
+    .style(card_style(p, 12.0))
+    .into()
+}
+
+fn view_export_modal<'a>(
+    texts: &'a [TextSummary],
+    selected_text_id: Option<&'a str>,
+    selected_ids: &'a [String],
+    error: Option<&'a str>,
+    is_busy: bool,
+    p: Palette,
+) -> Element<'a, Message> {
+    let header = modal_header("Exportare Textus (.zip)", is_busy, p);
+
+    let count_badge = container(
+        text(format!(
+            "{} / {} textus selecti",
+            selected_ids.len(),
+            texts.len()
+        ))
+        .font(SANS_SEMIBOLD)
+        .size(12)
+        .shaping(text::Shaping::Advanced),
+    )
+    .padding([5, 10])
+    .style(badge_style(p, !selected_ids.is_empty()));
+
+    let mut quick_actions = row![
+        count_badge,
+        horizontal_space(),
+        button(
+            text("Eligere Omnes")
+                .font(SANS_SEMIBOLD)
+                .size(12)
+                .shaping(text::Shaping::Advanced),
+        )
+        .on_press_maybe(
+            (!is_busy && selected_ids.len() < texts.len()).then_some(Message::SelectAllExportTexts),
+        )
+        .style(btn_secondary(p))
+        .padding([5, 10]),
+        button(
+            text("Nihil Eligere")
+                .font(SANS_SEMIBOLD)
+                .size(12)
+                .shaping(text::Shaping::Advanced),
+        )
+        .on_press_maybe(
+            (!is_busy && !selected_ids.is_empty()).then_some(Message::ClearExportSelection),
+        )
+        .style(btn_secondary(p))
+        .padding([5, 10]),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+
+    if selected_text_id.is_some() {
+        quick_actions = quick_actions.push(
+            button(
+                text("Solum Praesentem")
+                    .font(SANS_SEMIBOLD)
+                    .size(12)
+                    .shaping(text::Shaping::Advanced),
+            )
+            .on_press_maybe((!is_busy).then_some(Message::SelectOnlyCurrentExportText))
+            .style(btn_secondary(p))
+            .padding([5, 10]),
+        );
+    }
+
+    let mut list_col = column![].spacing(8).width(Length::Fill);
+    for t in texts {
+        let checked = selected_ids.contains(&t.id);
+        let id_clone = t.id.clone();
+
+        let lang_badge = container(
+            text(get_language_label(&t.source_language))
+                .font(SANS_SEMIBOLD)
+                .size(10)
+                .shaping(text::Shaping::Advanced),
+        )
+        .padding([2, 6])
+        .style(badge_style(p, false));
+
+        let mut right_badges = row![lang_badge].spacing(6).align_y(Alignment::Center);
+        if t.has_interlinear {
+            right_badges = right_badges.push(
+                container(
+                    text("INTERLINEARIA")
+                        .font(SANS_SEMIBOLD)
+                        .size(10)
+                        .shaping(text::Shaping::Advanced),
+                )
+                .padding([2, 6])
+                .style(badge_style(p, true)),
+            );
+        }
+
+        let item_row = container(
+            row![
+                checkbox("", checked)
+                    .on_toggle(move |val| Message::ToggleExportSelection(id_clone.clone(), val))
+                    .size(16),
+                column![
+                    text(&t.title)
+                        .font(SERIF_BOLD)
+                        .size(15)
+                        .color(p.text_main)
+                        .shaping(text::Shaping::Advanced),
+                    text(format!("{} • {} verba", t.author, t.word_count))
+                        .font(SANS_REGULAR)
+                        .size(12)
+                        .color(p.text_muted)
+                        .shaping(text::Shaping::Advanced),
+                ]
+                .spacing(2)
+                .width(Length::Fill),
+                right_badges,
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
+        )
+        .width(Length::Fill)
+        .padding([8, 12])
+        .style(card_style(p, 8.0));
+
+        list_col = list_col.push(item_row);
+    }
+
+    let mut body = column![
+        field_label("ELIGE TOTAM BIBLIOTHECAM VEL PARTEM TEXTUUM", p),
+        quick_actions,
+        container(scrollable(list_col).height(Length::Fixed(270.0)))
+            .width(Length::Fill)
+            .padding(10)
+            .style(badge_style(p, false)),
+        text(
+            "Singuli textus selecti ut fasciculi JSON integri (cum glosis interlinearibus) intra unum archivum .zip servabuntur."
+        )
+        .font(SANS_REGULAR)
+        .size(12)
+        .color(p.text_muted)
+        .shaping(text::Shaping::Advanced),
+    ]
+    .spacing(11);
+
+    if let Some(err) = error {
+        body = body.push(
+            text(format!("⚠ {err}"))
+                .font(SANS_SEMIBOLD)
+                .size(12)
+                .color(p.danger)
+                .shaping(text::Shaping::Advanced),
+        );
+    }
+
+    let submit_label = if is_busy {
+        "Exportatur..."
+    } else {
+        "↑ Exportare (.zip)"
+    };
+    let can_export = !is_busy && !selected_ids.is_empty();
+    let footer = modal_footer(submit_label, Message::SubmitExport, can_export, p);
+
+    container(column![
+        header,
+        horizontal_rule(1),
+        container(body).padding(20),
+        horizontal_rule(1),
+        footer
+    ])
+    .width(Length::Fixed(650.0))
     .style(card_style(p, 12.0))
     .into()
 }

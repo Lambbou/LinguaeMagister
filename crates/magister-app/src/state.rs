@@ -6,7 +6,7 @@ use magister_core::leitner::{
     compute_box_stats, select_round_questions, update_question_box, LeitnerBoxStats, LeitnerState,
 };
 use magister_core::roman_calendar::{months_for_era, CalendarEra};
-use magister_core::{ExerciseBank, ExerciseKind, GrammarExercise};
+use magister_core::{ExerciseBank, ExerciseKind, GrammarExercise, TextSummary};
 
 /// Les 6 espaces de travail de Linguae Magister.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -261,6 +261,7 @@ pub enum ImportMode {
     #[default]
     RawText,
     JsonFile,
+    ZipArchive,
     PhotoOcr,
 }
 
@@ -275,8 +276,15 @@ pub enum ActiveModal {
         source_lang: LanguageChoice,
         target_lang: LanguageChoice,
         selected_json_path: Option<PathBuf>,
+        selected_zip_path: Option<PathBuf>,
+        zip_preview: Vec<TextSummary>,
+        overwrite_existing: bool,
         selected_image_paths: Vec<PathBuf>,
         api_key_override: String,
+        error: Option<String>,
+    },
+    Export {
+        selected_ids: Vec<String>,
         error: Option<String>,
     },
     Generate {

@@ -17,10 +17,11 @@ use magister_core::leitner::{compute_box_stats, LeitnerState};
 use magister_core::roman_calendar::{build_month_days, to_roman_numeral, CalendarEra};
 use magister_core::text_ops::{create_document_from_raw, merge_documents};
 use magister_core::{
-    launch_update_installer, open_in_system, resolve_app_paths, AppStorageLayout, DayId,
-    DualStorage, ExerciseBank, ExerciseKind, InstallerLaunchOutcome, RuntimeDataMode,
-    StorageBackend, TextDocument, TextSummary, UpdateClient, UpdateInfo, WeeklyPlannerState,
-    APP_VERSION,
+    export_texts_to_zip, import_texts_from_zip, inspect_text_archive, launch_update_installer,
+    open_in_system, resolve_app_paths, AppStorageLayout, ArchiveConflictPolicy,
+    ArchiveExportReport, DayId, DualStorage, ExerciseBank, ExerciseKind, InstallerLaunchOutcome,
+    RuntimeDataMode, StorageBackend, TextDocument, TextSummary, UpdateClient, UpdateInfo,
+    WeeklyPlannerState, APP_VERSION,
 };
 
 use crate::state::{
@@ -68,6 +69,7 @@ pub enum Message {
     ToggleInterlinear,
     AdjustFontSize(f32),
     DismissError,
+    DismissNotice,
 
     // Bibliothèque & lecture
     SelectText(String),
@@ -75,13 +77,15 @@ pub enum Message {
     // Gestion des modales
     CloseModal,
     OpenImportModal,
+    OpenArchiveImportModal,
     OpenPhotoImportModal,
+    OpenExportModal,
     OpenGenerateModal,
     OpenEditModal(String),
     OpenMergeModal,
     OpenDeleteConfirm(String, String),
 
-    // Formulaire Importare Textum (Brut, JSON & Multi-Photos OCR)
+    // Formulaire Importare Textum (Brut, JSON, Archive ZIP & Multi-Photos OCR)
     SetImportMode(ImportMode),
     ImportTitleChanged(String),
     ImportAuthorChanged(String),
@@ -90,6 +94,9 @@ pub enum Message {
     ImportRawEditorAction(text_editor::Action),
     PickImportJsonFile,
     ImportJsonFilePicked(Option<PathBuf>),
+    PickImportZipFile,
+    ImportZipFilePicked(Option<PathBuf>),
+    ImportZipOverwriteToggled(bool),
     PickImportPhotoFiles,
     ImportPhotoFilesPicked(Vec<PathBuf>),
     MoveOcrImageUp(usize),
@@ -97,6 +104,15 @@ pub enum Message {
     RemoveOcrImage(usize),
     OcrInstructionsEditorAction(text_editor::Action),
     SubmitImport,
+
+    // Formulaire Exportare Textus (.zip)
+    ToggleExportSelection(String, bool),
+    SelectAllExportTexts,
+    ClearExportSelection,
+    SelectOnlyCurrentExportText,
+    SubmitExport,
+    ExportDestinationPicked(Option<PathBuf>),
+    ExportCompleted(Result<ArchiveExportReport, String>),
 
     // Formulaire Generare Novum (Gemini)
     GeneratePromptEditorAction(text_editor::Action),
@@ -190,6 +206,7 @@ pub struct MagisterApp {
     is_busy: bool,
     busy_label: Option<String>,
     status_error: Option<String>,
+    status_notice: Option<String>,
     session_api_key: Option<String>,
     available_update: Option<UpdateInfo>,
 }
@@ -300,6 +317,7 @@ impl MagisterApp {
             is_busy: false,
             busy_label: None,
             status_error: startup_err,
+            status_notice: None,
             session_api_key: None,
             available_update: None,
         };
@@ -355,6 +373,9 @@ impl MagisterApp {
             source_lang: LanguageChoice::find_or_default(&sources, "lat"),
             target_lang: LanguageChoice::find_or_default(&targets, "fra"),
             selected_json_path: None,
+            selected_zip_path: None,
+            zip_preview: Vec::new(),
+            overwrite_existing: true,
             selected_image_paths: Vec::new(),
             api_key_override: self.session_api_key.clone().unwrap_or_default(),
             error: None,
@@ -408,6 +429,10 @@ impl MagisterApp {
                 self.status_error = None;
                 Task::none()
             }
+            Message::DismissNotice => {
+                self.status_notice = None;
+                Task::none()
+            }
             Message::SelectText(id) => {
                 match self.storage.get_text(&id) {
                     Ok(Some(doc)) => {
@@ -431,8 +456,20 @@ impl MagisterApp {
                 self.open_import_with_mode(ImportMode::RawText);
                 Task::none()
             }
+            Message::OpenArchiveImportModal => {
+                self.open_import_with_mode(ImportMode::ZipArchive);
+                Task::none()
+            }
             Message::OpenPhotoImportModal => {
                 self.open_import_with_mode(ImportMode::PhotoOcr);
+                Task::none()
+            }
+            Message::OpenExportModal => {
+                let all_ids: Vec<String> = self.texts.iter().map(|t| t.id.clone()).collect();
+                self.modal = ActiveModal::Export {
+                    selected_ids: all_ids,
+                    error: None,
+                };
                 Task::none()
             }
             Message::OpenGenerateModal => {
@@ -534,6 +571,50 @@ impl MagisterApp {
                         *selected_json_path = Some(p);
                         *error = None;
                     }
+                }
+                Task::none()
+            }
+            Message::PickImportZipFile => Task::perform(
+                async {
+                    rfd::AsyncFileDialog::new()
+                        .add_filter("Archivum Linguae Magister (.zip)", &["zip"])
+                        .pick_file()
+                        .await
+                        .map(|handle| handle.path().to_path_buf())
+                },
+                Message::ImportZipFilePicked,
+            ),
+            Message::ImportZipFilePicked(maybe_path) => {
+                if let ActiveModal::Import {
+                    selected_zip_path,
+                    zip_preview,
+                    error,
+                    ..
+                } = &mut self.modal
+                {
+                    if let Some(p) = maybe_path {
+                        match inspect_text_archive(&p) {
+                            Ok(inspection) => {
+                                *selected_zip_path = Some(p);
+                                *zip_preview = inspection.summaries;
+                                *error = None;
+                            }
+                            Err(e) => {
+                                *selected_zip_path = Some(p);
+                                zip_preview.clear();
+                                *error = Some(e.to_string());
+                            }
+                        }
+                    }
+                }
+                Task::none()
+            }
+            Message::ImportZipOverwriteToggled(val) => {
+                if let ActiveModal::Import {
+                    overwrite_existing, ..
+                } = &mut self.modal
+                {
+                    *overwrite_existing = val;
                 }
                 Task::none()
             }
@@ -688,6 +769,45 @@ impl MagisterApp {
                         }
                         Task::none()
                     }
+                    ImportMode::ZipArchive => {
+                        let (maybe_path, overwrite) = match &self.modal {
+                            ActiveModal::Import {
+                                selected_zip_path,
+                                overwrite_existing,
+                                ..
+                            } => (selected_zip_path.clone(), *overwrite_existing),
+                            _ => return Task::none(),
+                        };
+                        let Some(path) = maybe_path else {
+                            if let ActiveModal::Import { error, .. } = &mut self.modal {
+                                *error = Some("Archivum ZIP deligendum est.".to_string());
+                            }
+                            return Task::none();
+                        };
+                        let policy = if overwrite {
+                            ArchiveConflictPolicy::Overwrite
+                        } else {
+                            ArchiveConflictPolicy::SkipExisting
+                        };
+                        match import_texts_from_zip(&*self.storage, &path, policy) {
+                            Ok(report) => {
+                                let first_id = report.imported_ids.first().cloned();
+                                self.modal = ActiveModal::None;
+                                self.status_error = None;
+                                self.status_notice = Some(format!(
+                                    "✓ Archivum importatum : {} novi, {} renovati, {} praeteriti.",
+                                    report.imported_new, report.overwritten, report.skipped_existing
+                                ));
+                                self.reload_library_selecting(first_id.as_deref());
+                            }
+                            Err(e) => {
+                                if let ActiveModal::Import { error, .. } = &mut self.modal {
+                                    *error = Some(e.to_string());
+                                }
+                            }
+                        }
+                        Task::none()
+                    }
                     ImportMode::PhotoOcr => {
                         let (img_paths, src_code, tgt_code) = match &mut self.modal {
                             ActiveModal::Import {
@@ -763,6 +883,130 @@ impl MagisterApp {
                         )
                     }
                 }
+            }
+
+            // --- Export Modal Handlers ---
+            Message::ToggleExportSelection(id, checked) => {
+                if let ActiveModal::Export {
+                    selected_ids,
+                    error,
+                } = &mut self.modal
+                {
+                    if checked {
+                        if !selected_ids.contains(&id) {
+                            selected_ids.push(id);
+                        }
+                        *error = None;
+                    } else {
+                        selected_ids.retain(|x| x != &id);
+                    }
+                }
+                Task::none()
+            }
+            Message::SelectAllExportTexts => {
+                let all_ids: Vec<String> = self.texts.iter().map(|t| t.id.clone()).collect();
+                if let ActiveModal::Export {
+                    selected_ids,
+                    error,
+                } = &mut self.modal
+                {
+                    *selected_ids = all_ids;
+                    *error = None;
+                }
+                Task::none()
+            }
+            Message::ClearExportSelection => {
+                if let ActiveModal::Export { selected_ids, .. } = &mut self.modal {
+                    selected_ids.clear();
+                }
+                Task::none()
+            }
+            Message::SelectOnlyCurrentExportText => {
+                if let Some(cur_id) = self.selected_text.as_ref().map(|d| d.id.clone()) {
+                    if let ActiveModal::Export {
+                        selected_ids,
+                        error,
+                    } = &mut self.modal
+                    {
+                        *selected_ids = vec![cur_id];
+                        *error = None;
+                    }
+                }
+                Task::none()
+            }
+            Message::SubmitExport => {
+                let ids = match &mut self.modal {
+                    ActiveModal::Export {
+                        selected_ids,
+                        error,
+                    } => {
+                        if selected_ids.is_empty() {
+                            *error = Some("Nullus textus ad exportandum selectus est.".to_string());
+                            return Task::none();
+                        }
+                        selected_ids.clone()
+                    }
+                    _ => return Task::none(),
+                };
+
+                let suggested_filename = if ids.len() == self.texts.len() {
+                    "linguae-magister-bibliotheca.zip".to_string()
+                } else {
+                    format!("linguae-magister-textus-{}.zip", ids.len())
+                };
+
+                Task::perform(
+                    async move {
+                        rfd::AsyncFileDialog::new()
+                            .set_file_name(&suggested_filename)
+                            .add_filter("Archivum Linguae Magister (.zip)", &["zip"])
+                            .save_file()
+                            .await
+                            .map(|handle| handle.path().to_path_buf())
+                    },
+                    Message::ExportDestinationPicked,
+                )
+            }
+            Message::ExportDestinationPicked(maybe_dest) => {
+                let Some(dest_path) = maybe_dest else {
+                    return Task::none();
+                };
+                let ids = match &self.modal {
+                    ActiveModal::Export { selected_ids, .. } => selected_ids.clone(),
+                    _ => return Task::none(),
+                };
+                self.is_busy = true;
+                self.busy_label = Some("Archivum ZIP exportatur...".to_string());
+                let storage = Arc::clone(&self.storage);
+                Task::perform(
+                    async move {
+                        export_texts_to_zip(&*storage, &ids, &dest_path).map_err(|e| e.to_string())
+                    },
+                    Message::ExportCompleted,
+                )
+            }
+            Message::ExportCompleted(res) => {
+                self.is_busy = false;
+                self.busy_label = None;
+                match res {
+                    Ok(report) => {
+                        self.modal = ActiveModal::None;
+                        self.status_error = None;
+                        self.status_notice = Some(format!(
+                            "✓ {} textus in archivum '{}' exportati sunt.",
+                            report.exported_count,
+                            report.archive_path.display()
+                        ));
+                    }
+                    Err(err_msg) => {
+                        if let ActiveModal::Export { error, .. } = &mut self.modal {
+                            *error = Some(err_msg);
+                        } else {
+                            self.status_error = Some(err_msg);
+                        }
+                    }
+                }
+                Task::none()
             }
 
             // --- Generate Modal & AI Handlers ---
@@ -1401,6 +1645,7 @@ impl MagisterApp {
                 is_busy: self.is_busy,
                 busy_label: self.busy_label.as_deref(),
                 status_error: self.status_error.as_deref(),
+                status_notice: self.status_notice.as_deref(),
                 palette,
             }),
             ActiveTab::Planner => view_planner(&self.planner, palette),
@@ -1419,6 +1664,7 @@ impl MagisterApp {
         if let Some(modal_layer) = view_active_modal(ModalViewProps {
             modal: &self.modal,
             texts: &self.texts,
+            selected_text_id: self.selected_text.as_ref().map(|d| d.id.as_str()),
             raw_import_editor: &self.raw_import_editor,
             ocr_instructions_editor: &self.ocr_instructions_editor,
             generate_prompt_editor: &self.generate_prompt_editor,
@@ -1569,5 +1815,42 @@ mod tests {
         assert!(app.available_update.is_some());
         let _ = app.view();
         let _ = app.update(Message::CloseModal);
+
+        // 7. Export partiel (.zip) puis suppression et réimportation d'archive via les modales UI
+        let _ = app.update(Message::SwitchTab(ActiveTab::Reader));
+        let _ = app.update(Message::OpenExportModal);
+        let _ = app.view();
+        let _ = app.update(Message::ClearExportSelection);
+        let _ = app.update(Message::SelectOnlyCurrentExportText);
+        if let ActiveModal::Export { selected_ids, .. } = &app.modal {
+            assert_eq!(selected_ids.len(), 1);
+        } else {
+            panic!("Expected Export modal");
+        }
+        let _ = app.update(Message::SelectAllExportTexts);
+        let zip_out = tmp.path().join("export_ui_test.zip");
+        let export_rep =
+            export_texts_to_zip(&*app.storage, &[app.texts[0].id.clone()], &zip_out).unwrap();
+        let _ = app.update(Message::ExportCompleted(Ok(export_rep)));
+        assert_eq!(app.modal, ActiveModal::None);
+        assert!(app.status_notice.is_some());
+
+        // Supprimer le 1er texte puis le restaurer via la modale d'importation ZIP
+        let deleted_id = app.texts[0].id.clone();
+        let deleted_title = app.texts[0].title.clone();
+        let _ = app.update(Message::OpenDeleteConfirm(deleted_id.clone(), deleted_title));
+        let _ = app.update(Message::ConfirmDeleteText);
+        assert_eq!(app.texts.len(), 1);
+
+        let _ = app.update(Message::OpenArchiveImportModal);
+        let _ = app.update(Message::ImportZipFilePicked(Some(zip_out)));
+        let _ = app.view();
+        let _ = app.update(Message::ImportZipOverwriteToggled(false));
+        let _ = app.update(Message::SubmitImport);
+        assert_eq!(app.modal, ActiveModal::None);
+        assert_eq!(app.texts.len(), 2);
+        assert!(app.texts.iter().any(|t| t.id == deleted_id));
+        let _ = app.update(Message::DismissNotice);
+        assert!(app.status_notice.is_none());
     }
 }
