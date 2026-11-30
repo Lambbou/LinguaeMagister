@@ -42,6 +42,19 @@ use crate::views::reader::{view_reader, ReaderViewProps};
 fn main() -> iced::Result {
     let window_icon = iced::window::icon::from_file_data(LOGO_SIGILLUM_WINDOW_PNG_BYTES, None).ok();
 
+    let mut window_settings = iced::window::Settings {
+        size: Size::new(1380.0, 880.0),
+        icon: window_icon,
+        ..iced::window::Settings::default()
+    };
+
+    #[cfg(target_os = "linux")]
+    {
+        // Associe la fenêtre Wayland (`app_id`) et X11 (`WM_CLASS`) au lanceur `linguae-magister.desktop`
+        // pour afficher l'icône de l'application dans le dock et le sélecteur de fenêtres.
+        window_settings.platform_specific.application_id = "linguae-magister".to_string();
+    }
+
     iced::application(
         "Linguae Magister — Schola Linguarum",
         MagisterApp::update,
@@ -53,11 +66,7 @@ fn main() -> iced::Result {
     .font(FONT_CARDO_ITALIC_BYTES)
     .font(FONT_OUTFIT_BYTES)
     .default_font(SANS_REGULAR)
-    .window(iced::window::Settings {
-        size: Size::new(1380.0, 880.0),
-        icon: window_icon,
-        ..iced::window::Settings::default()
-    })
+    .window(window_settings)
     .run_with(MagisterApp::boot)
 }
 
