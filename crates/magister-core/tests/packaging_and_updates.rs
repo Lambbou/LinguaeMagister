@@ -15,14 +15,6 @@ use magister_core::updater::{
 };
 use magister_core::{DualStorage, MagisterError, StorageBackend};
 
-fn workspace_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .and_then(|p| p.parent())
-        .expect("workspace root")
-        .to_path_buf()
-}
-
 #[test]
 fn os_standard_data_directories_follow_windows_xdg_and_macos_conventions() {
     // 1. Windows (%APPDATA%)
@@ -106,14 +98,43 @@ fn sqlite_migration_creates_backup_preserves_user_data_and_blocks_downgrades() {
     let db_path = tmp.path().join("database.db");
     let backups_dir = tmp.path().join("backups");
 
-    // Copier la base réelle v0 (`user_version = 0`) et y insérer un texte privé de l'utilisateur avant migration
-    fs::copy(workspace_root().join("database.db"), &db_path).unwrap();
+    // Créer une base SQLite v0 déterministe (`user_version = 0`) avec schéma historique et données utilisateur
     {
         let raw_conn = Connection::open(&db_path).unwrap();
+        raw_conn
+            .execute_batch(
+                "CREATE TABLE texts (
+                    id TEXT PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    author TEXT,
+                    sourceLanguage TEXT NOT NULL,
+                    targetLanguage TEXT,
+                    hasInterlinear INTEGER DEFAULT 0,
+                    wordCount INTEGER DEFAULT 0,
+                    content TEXT NOT NULL
+                );
+                CREATE TABLE planner (
+                    key TEXT PRIMARY KEY,
+                    data TEXT NOT NULL
+                );
+                CREATE TABLE leitner_progress (
+                    exercise_id TEXT PRIMARY KEY,
+                    box INTEGER NOT NULL
+                );
+                PRAGMA user_version = 0;",
+            )
+            .unwrap();
         let ver: i64 = raw_conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(ver, 0, "Legacy database.db starts at user_version 0");
+        assert_eq!(ver, 0, "Legacy v0 database starts at user_version 0");
+        raw_conn
+            .execute(
+                "INSERT INTO texts (id, title, author, sourceLanguage, targetLanguage, hasInterlinear, wordCount, content)
+                 VALUES ('cicero-de-oratore-1', 'De Oratore I', 'Cicero', 'lat', 'fra', 0, 2, '[{\"type\":\"paragraph\",\"tokens\":[{\"w\":\"Cogitanti\"},{\"w\":\"mihi\"}]}]')",
+                [],
+            )
+            .unwrap();
         raw_conn
             .execute(
                 "INSERT INTO texts (id, title, author, sourceLanguage, targetLanguage, hasInterlinear, wordCount, content)
