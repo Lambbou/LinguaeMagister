@@ -14,8 +14,9 @@ use magister_core::text_ops::{
     create_document_from_raw, is_pure_punctuation, merge_documents, reconstruct_raw_text,
 };
 use magister_core::roman_calendar::{
-    auc_to_civil_year, build_month_days, civil_to_auc_year, format_civil_year_latin, is_leap_year,
-    months_for_era, to_roman_numeral, CalendarEra, RomanDayKind,
+    auc_to_civil_year, build_month_days, civil_to_auc_year, current_local_date,
+    date_from_unix_secs, format_civil_year_latin, is_leap_year, months_for_era, to_roman_numeral,
+    CalendarEra, CivilDate, RomanDayKind, SeasonalTheme,
 };
 use magister_core::{
     get_language, get_language_label, ActiveStorageMode, DayId, Difficulty, DualStorage,
@@ -173,10 +174,15 @@ fn dual_storage_bootstraps_seed_and_scans_data_texts_cleanly() {
         .expect("bootstrap from seed + data dir");
 
     assert!(report.seeded_default_text);
-    // data/texts contient cicero-de-oratore-1 (déjà seedé) + Ennius + conte grec = 2 nouveaux importés,
-    // tandis que data/exercises/*.json doit être ignoré !
-    assert_eq!(report.imported_from_scan, 2);
-    assert_eq!(dual.list_texts().unwrap().len(), 3);
+    // Compter dynamiquement les fichiers .json présents dans data/texts (tout en vérifiant que data/exercises/*.json est ignoré)
+    let expected_total = fs::read_dir(real_data_dir.join("texts"))
+        .unwrap()
+        .flatten()
+        .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("json"))
+        .count();
+    assert!(expected_total >= 3);
+    assert_eq!(report.imported_from_scan, expected_total - 1);
+    assert_eq!(dual.list_texts().unwrap().len(), expected_total);
 }
 
 #[test]
@@ -313,4 +319,51 @@ fn roman_calendar_models_all_four_eras_inclusive_counting_auc_and_bis_sextum() {
     );
     assert_eq!(feb_2024[24].day_of_month, 25);
     assert_eq!(feb_2024[24].kind, RomanDayKind::AnteDiemKalendas(6));
+}
+
+#[test]
+fn local_date_conversion_and_seasonal_themes_work_accurately() {
+    // Vérifier la conversion Unix -> CivilDate sur des dates connues
+    assert_eq!(date_from_unix_secs(0), CivilDate::new(1970, 1, 1));
+    assert_eq!(date_from_unix_secs(1_766_620_800), CivilDate::new(2025, 12, 25)); // 2025-12-25 00:00:00 UTC
+    assert_eq!(date_from_unix_secs(1_767_225_600), CivilDate::new(2026, 1, 1));   // 2026-01-01 00:00:00 UTC
+
+    let today = current_local_date();
+    assert!(today.year >= 2024);
+    assert!((1..=12).contains(&today.month));
+    assert!((1..=31).contains(&today.day));
+
+    // Vérifier les thèmes saisonniers
+    let dec_16 = CivilDate::new(2026, 12, 16);
+    assert_eq!(SeasonalTheme::for_date(dec_16), SeasonalTheme::DecemberHolly);
+    assert!(SeasonalTheme::for_date(dec_16).has_window_decoration());
+    assert!(SeasonalTheme::for_date(dec_16).greeting_latin().is_none());
+
+    let xmas = CivilDate::new(2026, 12, 25);
+    assert_eq!(SeasonalTheme::for_date(xmas), SeasonalTheme::ChristmasDay);
+    assert!(SeasonalTheme::for_date(xmas)
+        .greeting_latin()
+        .unwrap()
+        .contains("Natalis Domini"));
+    let xmas_essay = SeasonalTheme::for_date(xmas)
+        .historical_essay_latin()
+        .unwrap();
+    assert!(xmas_essay.contains("Saeculis quarto, quinto et sexto"));
+
+    let new_year = CivilDate::new(2027, 1, 1);
+    assert_eq!(SeasonalTheme::for_date(new_year), SeasonalTheme::NewYearsDay);
+    assert!(SeasonalTheme::for_date(new_year)
+        .greeting_latin()
+        .unwrap()
+        .contains("Annum Novum"));
+    let ny_essay = SeasonalTheme::for_date(new_year)
+        .historical_essay_latin()
+        .unwrap();
+    assert!(ny_essay.contains("Primo saeculo"));
+    assert!(ny_essay.contains("Iano"));
+
+    assert_eq!(
+        SeasonalTheme::for_date(CivilDate::new(2026, 6, 15)),
+        SeasonalTheme::None
+    );
 }

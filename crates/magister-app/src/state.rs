@@ -5,7 +5,9 @@ use magister_core::languages::{source_languages, target_languages, LanguageInfo}
 use magister_core::leitner::{
     compute_box_stats, select_round_questions, update_question_box, LeitnerBoxStats, LeitnerState,
 };
-use magister_core::roman_calendar::{months_for_era, CalendarEra};
+use magister_core::roman_calendar::{
+    civil_to_auc_year, months_for_era, resolve_today_date, CalendarEra, CivilDate,
+};
 use magister_core::{ExerciseBank, ExerciseKind, GrammarExercise, TextSummary};
 
 /// Les 6 espaces de travail de Linguae Magister.
@@ -29,15 +31,25 @@ pub struct RomanCalendarState {
     pub selected_day: u8,
 }
 
-impl Default for RomanCalendarState {
-    fn default() -> Self {
-        // Initialisé sur la date courante : 28 novembre 2026 = MMDCCLXXIX a.U.c.
+impl RomanCalendarState {
+    /// Initialise le calendrier romain sur une date civile précise (en ère moderne `AugustanModern`).
+    pub fn for_date(date: CivilDate) -> Self {
+        let auc_year = civil_to_auc_year(date.year, true);
+        let month_index = usize::from(date.month.clamp(1, 12) - 1);
+        let months = months_for_era(CalendarEra::AugustanModern, auc_year);
+        let max_day = months.get(month_index).map(|m| m.days).unwrap_or(31);
         Self {
             era: CalendarEra::AugustanModern,
-            auc_year: 2779,
-            month_index: 10, // November
-            selected_day: 28,
+            auc_year,
+            month_index,
+            selected_day: date.day.clamp(1, max_day),
         }
+    }
+}
+
+impl Default for RomanCalendarState {
+    fn default() -> Self {
+        Self::for_date(resolve_today_date())
     }
 }
 

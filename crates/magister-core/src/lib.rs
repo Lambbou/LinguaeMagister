@@ -39,8 +39,10 @@ pub use models::{
 };
 pub use paths::{resolve_app_paths, AppStorageLayout, RuntimeDataMode};
 pub use roman_calendar::{
-    auc_to_civil_year, build_month_days, civil_to_auc_year, format_civil_year_latin, is_leap_year,
-    months_for_era, to_roman_numeral, CalendarEra, RomanDayDetails, RomanDayKind, RomanMonthSpec,
+    auc_to_civil_year, build_month_days, civil_to_auc_year, current_local_date,
+    date_from_unix_secs, format_civil_year_latin, is_leap_year, months_for_era,
+    resolve_today_date, to_roman_numeral, CalendarEra, CivilDate, RomanDayDetails, RomanDayKind,
+    RomanMonthSpec, SeasonalTheme,
 };
 pub use storage::{ActiveStorageMode, BootstrapReport, DualStorage, StorageBackend};
 pub use updater::{

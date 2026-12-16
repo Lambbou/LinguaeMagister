@@ -32,7 +32,8 @@ fn partial_and_full_export_roundtrip_preserves_glosses_and_polytonic_greek() {
         .unwrap();
 
     let all_src = src_storage.list_texts().unwrap();
-    assert_eq!(all_src.len(), 3);
+    let total_src = all_src.len();
+    assert!(total_src >= 3, "Expected at least 3 texts in corpus, got {total_src}");
 
     // 1. Export partiel (2 textes sélectionnés sur 3, sans extension .zip explicite)
     let selected_ids = vec![
@@ -91,27 +92,27 @@ fn partial_and_full_export_roundtrip_preserves_glosses_and_polytonic_greek() {
         .unwrap();
     assert_eq!(orig_greek, imp_greek);
 
-    // 4. Export complet des 3 textes et réimport avec politique SkipExisting puis Overwrite
+    // 4. Export complet de tous les textes et réimport avec politique SkipExisting puis Overwrite
     let full_zip = out_dir.path().join("tota_bibliotheca.zip");
     let full_export = export_all_texts_to_zip(&src_storage, &full_zip).expect("full export");
-    assert_eq!(full_export.exported_count, 3);
+    assert_eq!(full_export.exported_count, total_src);
 
     // Modifier localement le titre de Cicéron dans dst_storage pour tester SkipExisting vs Overwrite
     dst_storage
         .update_text_meta("cicero-de-oratore-1", Some("Titulus Localis Mutatus"), None)
         .unwrap();
 
-    // 4a. SkipExisting : importe uniquement le 3e texte manquant (Ennius) sans écraser Cicéron ni le conte grec
+    // 4a. SkipExisting : importe uniquement les textes manquants sans écraser Cicéron ni le conte grec
     let skip_report = import_texts_from_zip(
         &dst_storage,
         &full_zip,
         ArchiveConflictPolicy::SkipExisting,
     )
     .expect("import with SkipExisting");
-    assert_eq!(skip_report.imported_new, 1);
+    assert_eq!(skip_report.imported_new, total_src - 2);
     assert_eq!(skip_report.overwritten, 0);
     assert_eq!(skip_report.skipped_existing, 2);
-    assert_eq!(dst_storage.list_texts().unwrap().len(), 3);
+    assert_eq!(dst_storage.list_texts().unwrap().len(), total_src);
     assert_eq!(
         dst_storage
             .get_text("cicero-de-oratore-1")
@@ -126,7 +127,7 @@ fn partial_and_full_export_roundtrip_preserves_glosses_and_polytonic_greek() {
         import_texts_from_zip(&dst_storage, &full_zip, ArchiveConflictPolicy::Overwrite)
             .expect("import with Overwrite");
     assert_eq!(overwrite_report.imported_new, 0);
-    assert_eq!(overwrite_report.overwritten, 3);
+    assert_eq!(overwrite_report.overwritten, total_src);
     assert_eq!(overwrite_report.skipped_existing, 0);
     assert_ne!(
         dst_storage

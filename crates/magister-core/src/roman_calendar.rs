@@ -8,7 +8,204 @@
 //! - et de la correspondance entre années **a.U.c.** (*ab Urbe condita*, ère varronienne `1 a.U.c. = 753 a.Chr.n.`)
 //!   et années grégoriennes / juliennes (`a.Chr.n.` / `p.Chr.n.`).
 
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use serde::{Deserialize, Serialize};
+
+/// Date civile grégorienne (`year >= 1`, `month` dans `1..=12`, `day` dans `1..=31`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct CivilDate {
+    pub year: u32,
+    pub month: u8,
+    pub day: u8,
+}
+
+impl CivilDate {
+    pub const fn new(year: u32, month: u8, day: u8) -> Self {
+        Self { year, month, day }
+    }
+
+    /// Parse une chaîne `YYYY-MM-DD` (utilisée notamment pour les tests et l'aperçu saisonnier).
+    pub fn parse_iso(raw: &str) -> Option<Self> {
+        let mut parts = raw.trim().split('-');
+        let year: u32 = parts.next()?.parse().ok()?;
+        let month: u8 = parts.next()?.parse().ok()?;
+        let day: u8 = parts.next()?.parse().ok()?;
+        if parts.next().is_some() || year == 0 || !(1..=12).contains(&month) || !(1..=31).contains(&day)
+        {
+            return None;
+        }
+        Some(Self { year, month, day })
+    }
+}
+
+/// Convertit un horodatage Unix en secondes (UTC) en [`CivilDate`] (algorithme civil de Howard Hinnant).
+pub fn date_from_unix_secs(secs: i64) -> CivilDate {
+    let days = secs.div_euclid(86_400);
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u32;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = (y + i64::from(m <= 2)).max(1) as u32;
+    CivilDate {
+        year,
+        month: m as u8,
+        day: d as u8,
+    }
+}
+
+/// Retourne la date locale courante du système (Linux/macOS via `localtime_r`, Windows via `GetLocalTime`,
+/// avec repli automatique en UTC sur `SystemTime::now()`).
+pub fn current_local_date() -> CivilDate {
+    #[cfg(unix)]
+    {
+        let now_secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs() as libc::time_t)
+            .unwrap_or(0);
+        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+        let ptr = unsafe { libc::localtime_r(&now_secs, &mut tm) };
+        if !ptr.is_null() {
+            let year = (tm.tm_year + 1900).max(1) as u32;
+            let month = (tm.tm_mon + 1).clamp(1, 12) as u8;
+            let day = tm.tm_mday.clamp(1, 31) as u8;
+            return CivilDate { year, month, day };
+        }
+    }
+
+    #[cfg(windows)]
+    {
+        #[repr(C)]
+        struct SystemTimeWin {
+            year: u16,
+            month: u16,
+            day_of_week: u16,
+            day: u16,
+            hour: u16,
+            minute: u16,
+            second: u16,
+            milliseconds: u16,
+        }
+        extern "system" {
+            fn GetLocalTime(lp_system_time: *mut SystemTimeWin);
+        }
+        let mut st = SystemTimeWin {
+            year: 0,
+            month: 0,
+            day_of_week: 0,
+            day: 0,
+            hour: 0,
+            minute: 0,
+            second: 0,
+            milliseconds: 0,
+        };
+        unsafe { GetLocalTime(&mut st) };
+        if st.year > 0 && (1..=12).contains(&st.month) && (1..=31).contains(&st.day) {
+            return CivilDate {
+                year: u32::from(st.year),
+                month: st.month as u8,
+                day: st.day as u8,
+            };
+        }
+    }
+
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    date_from_unix_secs(secs)
+}
+
+/// Retourne la date active de l'application : prend en compte la variable optionnelle
+/// `LINGUAE_MAGISTER_DATE=YYYY-MM-DD` (pratique pour prévisualiser Noël ou le 1er janvier),
+/// sinon la date locale réelle du système [`current_local_date`].
+pub fn resolve_today_date() -> CivilDate {
+    if let Ok(raw) = std::env::var("LINGUAE_MAGISTER_DATE") {
+        if let Some(parsed) = CivilDate::parse_iso(&raw) {
+            return parsed;
+        }
+    }
+    current_local_date()
+}
+
+/// Décoration et célébration saisonnières de l'interface selon la date du jour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SeasonalTheme {
+    /// Aucune décoration saisonnière particulière.
+    None,
+    /// Tout le mois de décembre (hors 25 décembre) : feuilles et baies de houx.
+    DecemberHolly,
+    /// Le 25 décembre : décoration spéciale de Noël + vœux et récit antique (IVe–VIe siècles).
+    ChristmasDay,
+    /// Le 1er janvier : décoration spéciale du Nouvel An + vœux et récit antique (Ier siècle).
+    NewYearsDay,
+}
+
+impl SeasonalTheme {
+    /// Détermine le thème saisonnier à partir d'une date civile.
+    pub const fn for_date(date: CivilDate) -> Self {
+        match (date.month, date.day) {
+            (12, 25) => Self::ChristmasDay,
+            (12, _) => Self::DecemberHolly,
+            (1, 1) => Self::NewYearsDay,
+            _ => Self::None,
+        }
+    }
+
+    /// Indique si la fenêtre doit afficher une décoration saisonnière.
+    pub const fn has_window_decoration(self) -> bool {
+        !matches!(self, Self::None)
+    }
+
+    /// Vœu festif en latin classique pour les jours de fête (25 décembre et 1er janvier).
+    pub const fn greeting_latin(self) -> Option<&'static str> {
+        match self {
+            Self::ChristmasDay => Some("Felix ac Faustus Natalis Domini!"),
+            Self::NewYearsDay => Some("Annum Novum Faustum Felicemque Tibi Optamus!"),
+            Self::DecemberHolly | Self::None => None,
+        }
+    }
+
+    /// Sous-titre latin précisant la date romaine et la période historique décrite.
+    pub const fn subtitle_latin(self) -> Option<&'static str> {
+        match self {
+            Self::ChristmasDay => {
+                Some("Ante diem octavum Kalendas Ianuarias  •  De Natali Domini saeculis IV–VI p.Chr.n.")
+            }
+            Self::NewYearsDay => Some("Kalendis Ianuariis  •  De Kalendis Ianuariis saeculo I p.Chr.n."),
+            Self::DecemberHolly | Self::None => None,
+        }
+    }
+
+    /// Court récit en latin classique sur le déroulement de la fête dans l'Antiquité.
+    pub const fn historical_essay_latin(self) -> Option<&'static str> {
+        match self {
+            Self::ChristmasDay => Some(
+                "Saeculis quarto, quinto et sexto post Christum natum, dies vicesimus quintus mensis Decembris \
+                 (a.d. VIII Kal. Ian.) Romae primum atque inde per totum orbem Romanum sollemniter celebrari coeptus est. \
+                 Qua die olim pagani Natalem Solis Invicti brumali tempore colebant, Christiani Christum tamquam verum \
+                 « Solem Iustitiae » venerabantur. Per noctem sanctam vigiliae in basilicis — praesertim Romae apud Sanctam \
+                 Mariam Maiorem ad Praesepe — cum cereis, psalmis et hymnis Sancti Ambrosii ac Prudentii agebantur; mane autem \
+                 fideles Eucharistiam accipiebant, pauperibus eleemosynas et cibos largiebantur, atque inter se pace et laetitia \
+                 fraterna convivabantur.",
+            ),
+            Self::NewYearsDay => Some(
+                "Primo saeculo post Christum natum, Kalendae Ianuariae Iano bifronti, deo initiorum ac portarum, sacrae erant. \
+                 Summo mane novi consules ordinarii, toga praetexta induti, comitante senatu populoque Romano, in Capitolium \
+                 sollemni pompa ascendebant, ubi boves albos Iovi Optimo Maximo immolabant pro salute rei publicae. Cives vero \
+                 sibi invicem « bona verba » dicebant, ne quid mali ominis in anno novo accideret, atque « strenas » — ficus, \
+                 caryotas, mel et nummos aereos — dabant, ut totus annus dulcis, prosper et felix esset, sicut Ovidius in \
+                 Fastorum libro primo cecinit.",
+            ),
+            Self::DecemberHolly | Self::None => None,
+        }
+    }
+}
 
 /// Les 4 grandes étapes historiques de l'évolution du calendrier romain (pilotées par le curseur 0..=3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -65,10 +262,10 @@ impl CalendarEra {
     /// Année a.U.c. emblématique proposée par défaut lorsqu'on bascule vers cette époque.
     pub fn default_auc_year(self) -> u32 {
         match self {
-            Self::ArchaicRomulean => 1,    // 753 a.Chr.n. : Fondation de Rome
-            Self::RepublicanNuma => 691,   // 63 a.Chr.n. : Consulat de Cicéron
-            Self::JulianCaesar => 710,     // 44 a.Chr.n. : An II julien, Quintilis -> Iulius
-            Self::AugustanModern => 2779,  // 2026 p.Chr.n. : Année courante
+            Self::ArchaicRomulean => 1,   // 753 a.Chr.n. : Fondation de Rome
+            Self::RepublicanNuma => 691,  // 63 a.Chr.n. : Consulat de Cicéron
+            Self::JulianCaesar => 710,    // 44 a.Chr.n. : An II julien, Quintilis -> Iulius
+            Self::AugustanModern => civil_to_auc_year(resolve_today_date().year, true),
         }
     }
 

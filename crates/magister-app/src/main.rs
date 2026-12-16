@@ -14,7 +14,9 @@ use magister_core::gemini::{
     resolve_gemini_api_key, GeminiClient, GenerateTextRequest, ImagePayload, OcrImportRequest,
 };
 use magister_core::leitner::{compute_box_stats, LeitnerState};
-use magister_core::roman_calendar::{build_month_days, to_roman_numeral, CalendarEra};
+use magister_core::roman_calendar::{
+    build_month_days, resolve_today_date, to_roman_numeral, CalendarEra, SeasonalTheme,
+};
 use magister_core::text_ops::{create_document_from_raw, merge_documents};
 use magister_core::{
     export_texts_to_zip, import_texts_from_zip, inspect_text_archive, launch_update_installer,
@@ -38,6 +40,9 @@ use crate::views::modals::{view_active_modal, ModalViewProps};
 use crate::views::planner::view_planner;
 use crate::views::quiz::view_quiz;
 use crate::views::reader::{view_reader, ReaderViewProps};
+use crate::views::seasonal::{
+    view_seasonal_bottom_border, view_seasonal_greeting_banner, view_seasonal_top_border,
+};
 
 fn main() -> iced::Result {
     let window_icon = iced::window::icon::from_file_data(LOGO_SIGILLUM_WINDOW_PNG_BYTES, None).ok();
@@ -75,6 +80,7 @@ pub enum Message {
     // Navigation & apparence
     SwitchTab(ActiveTab),
     ToggleTheme,
+    ToggleSeasonalBanner,
     ToggleInterlinear,
     AdjustFontSize(f32),
     DismissError,
@@ -201,6 +207,8 @@ pub struct MagisterApp {
     // Planificateur, Fasti Romani & Leitner SRS
     planner: WeeklyPlannerState,
     roman_calendar: RomanCalendarState,
+    seasonal_theme: SeasonalTheme,
+    show_seasonal_banner: bool,
     leitner_state: LeitnerState,
     declension_quiz: QuizSession,
     conjugation_quiz: QuizSession,
@@ -304,6 +312,7 @@ impl MagisterApp {
             &leitner_state,
         );
 
+        let today = resolve_today_date();
         let app = Self {
             storage,
             storage_layout,
@@ -315,7 +324,9 @@ impl MagisterApp {
             show_interlinear: true,
             reading_font_size: 22.0,
             planner,
-            roman_calendar: RomanCalendarState::default(),
+            roman_calendar: RomanCalendarState::for_date(today),
+            seasonal_theme: SeasonalTheme::for_date(today),
+            show_seasonal_banner: true,
             leitner_state,
             declension_quiz,
             conjugation_quiz,
@@ -424,6 +435,10 @@ impl MagisterApp {
             }
             Message::ToggleTheme => {
                 self.theme_mode = self.theme_mode.toggle();
+                Task::none()
+            }
+            Message::ToggleSeasonalBanner => {
+                self.show_seasonal_banner = !self.show_seasonal_banner;
                 Task::none()
             }
             Message::ToggleInterlinear => {
@@ -1409,6 +1424,7 @@ impl MagisterApp {
             }
             Message::JumpCalendarHodie => {
                 self.roman_calendar.jump_to_hodie();
+                self.seasonal_theme = SeasonalTheme::for_date(resolve_today_date());
                 Task::none()
             }
 
@@ -1665,10 +1681,39 @@ impl MagisterApp {
             }
         };
 
-        let base_layout: Element<'_, Message> = column![header, workspace]
+        let mut root_col = column![]
             .width(Length::Fill)
-            .height(Length::Fill)
-            .into();
+            .height(Length::Fill);
+
+        if let Some(top_decor) = view_seasonal_top_border(
+            self.seasonal_theme,
+            self.show_seasonal_banner,
+            self.theme_mode,
+            palette,
+        ) {
+            root_col = root_col.push(top_decor);
+        }
+
+        root_col = root_col.push(header);
+
+        if let Some(banner) = view_seasonal_greeting_banner(
+            self.seasonal_theme,
+            self.show_seasonal_banner,
+            self.theme_mode,
+            palette,
+        ) {
+            root_col = root_col.push(banner);
+        }
+
+        root_col = root_col.push(workspace);
+
+        if let Some(bottom_decor) =
+            view_seasonal_bottom_border(self.seasonal_theme, self.theme_mode)
+        {
+            root_col = root_col.push(bottom_decor);
+        }
+
+        let base_layout: Element<'_, Message> = root_col.into();
 
         if let Some(modal_layer) = view_active_modal(ModalViewProps {
             modal: &self.modal,
@@ -1861,5 +1906,32 @@ mod tests {
         assert!(app.texts.iter().any(|t| t.id == deleted_id));
         let _ = app.update(Message::DismissNotice);
         assert!(app.status_notice.is_none());
+
+        // 8. Décorations saisonnières (houx décembre, Noël 25 déc., Nouvel An 1er jan.) et SVG valides
+        for svg_bytes in [
+            crate::views::seasonal::HOLLY_BRANCH_LEFT_SVG,
+            crate::views::seasonal::HOLLY_BRANCH_RIGHT_SVG,
+            crate::views::seasonal::CHRISTMAS_ORNAMENT_LEFT_SVG,
+            crate::views::seasonal::CHRISTMAS_ORNAMENT_RIGHT_SVG,
+            crate::views::seasonal::NEW_YEAR_LAUREL_LEFT_SVG,
+            crate::views::seasonal::NEW_YEAR_LAUREL_RIGHT_SVG,
+        ] {
+            let s = std::str::from_utf8(svg_bytes).unwrap();
+            assert!(s.contains("<svg") && s.contains("</svg>"));
+        }
+        for theme in [
+            SeasonalTheme::DecemberHolly,
+            SeasonalTheme::ChristmasDay,
+            SeasonalTheme::NewYearsDay,
+            SeasonalTheme::None,
+        ] {
+            app.seasonal_theme = theme;
+            app.show_seasonal_banner = true;
+            let _ = app.view();
+        }
+        app.seasonal_theme = SeasonalTheme::ChristmasDay;
+        let _ = app.update(Message::ToggleSeasonalBanner);
+        assert!(!app.show_seasonal_banner);
+        let _ = app.view();
     }
 }
