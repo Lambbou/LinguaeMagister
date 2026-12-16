@@ -5,3 +5,4 @@ pub mod modals;
 pub mod planner;
 pub mod quiz;
 pub mod reader;
+pub mod seasonal;
