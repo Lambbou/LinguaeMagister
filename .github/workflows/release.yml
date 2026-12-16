@@ -53,7 +53,9 @@ jobs:
   package-linux:
     name: Build Linux Bundle (.tar.gz + install.sh)
     needs: verify
-    runs-on: ubuntu-latest
+    # Épingler sur Ubuntu 24.04 LTS (glibc 2.39) afin que le binaire Linux reste compatible
+    # avec Debian 13 (glibc 2.41), Ubuntu 24.04+, Mint 22, Fedora, Arch, etc.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -64,6 +66,14 @@ jobs:
           sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev libvulkan-dev
       - name: Package Linux Tarball & install.sh
         run: sh ./installer/linux/package-linux.sh
+      - name: Verify max GLIBC version (<= 2.41)
+        run: |
+          MAX_GLIBC=$(readelf -V target/release/linguae-magister | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sed 's/GLIBC_//' | sort -V | tail -n 1)
+          echo "Max required GLIBC version: ${MAX_GLIBC:-none}"
+          if [ -n "$MAX_GLIBC" ] && [ "$(printf '%s\n2.41\n' "$MAX_GLIBC" | sort -V | tail -n 1)" != "2.41" ]; then
+            echo "Error: binary requires GLIBC_${MAX_GLIBC} (> 2.41)" >&2
+            exit 1
+          fi
       - name: Rename Linux checksum file
         run: cp dist/SHA256SUMS.txt dist/SHA256SUMS-linux.txt
       - uses: actions/upload-artifact@v4
