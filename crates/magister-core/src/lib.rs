@@ -34,9 +34,10 @@ pub use gemini::{GeminiClient, GenerateTextRequest, ImagePayload, OcrImportReque
 pub use languages::{get_language, get_language_label, LanguageInfo, LANGUAGES};
 pub use leitner::{LeitnerBoxStats, LeitnerState};
 pub use models::{
-    DayId, DayPlan, Difficulty, ExerciseKind, GrammarExercise, Paragraph, TextDocument,
-    TextSummary, Token, WeeklyPlannerState,
+    build_library_tree, DayId, DayPlan, Difficulty, ExerciseKind, GrammarExercise, LibraryEntryId,
+    Paragraph, TextDocument, TextFolder, TextSummary, Token, TopLevelEntry, WeeklyPlannerState,
 };
+pub use text_ops::adjusted_insert_index;
 pub use paths::{resolve_app_paths, AppStorageLayout, RuntimeDataMode};
 pub use roman_calendar::{
     auc_to_civil_year, build_month_days, civil_to_auc_year, current_local_date,

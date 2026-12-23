@@ -8,7 +8,7 @@ use magister_core::leitner::{
 use magister_core::roman_calendar::{
     civil_to_auc_year, months_for_era, resolve_today_date, CalendarEra, CivilDate,
 };
-use magister_core::{ExerciseBank, ExerciseKind, GrammarExercise, TextSummary};
+use magister_core::{ExerciseBank, ExerciseKind, GrammarExercise, TextFolder, TextSummary};
 
 /// Les 6 espaces de travail de Linguae Magister.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -267,6 +267,101 @@ impl QuizSession {
     }
 }
 
+/// Option de dossier affichée dans les listes déroulantes (`pick_list`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderChoice {
+    pub id: Option<String>,
+    pub label: String,
+}
+
+impl FolderChoice {
+    pub fn root() -> Self {
+        Self {
+            id: None,
+            label: "— Sine scrinio (Radix) —".to_string(),
+        }
+    }
+
+    pub fn list(folders: &[TextFolder]) -> Vec<Self> {
+        let mut choices = Vec::with_capacity(folders.len() + 1);
+        choices.push(Self::root());
+        for f in folders {
+            choices.push(Self {
+                id: Some(f.id.clone()),
+                label: f.name.clone(),
+            });
+        }
+        choices
+    }
+
+    pub fn find_or_root(list: &[Self], folder_id: Option<&str>) -> Self {
+        if let Some(fid) = folder_id {
+            if let Some(found) = list.iter().find(|c| c.id.as_deref() == Some(fid)) {
+                return found.clone();
+            }
+        }
+        Self::root()
+    }
+}
+
+impl fmt::Display for FolderChoice {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.label)
+    }
+}
+
+/// Élément actuellement saisi par le curseur pour un drag-and-drop dans `Index Textuum`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DragItem {
+    Text(String),
+    Folder(String),
+}
+
+/// Destination logique calculée lors d'un survol de drag-and-drop.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DropTarget {
+    TopLevelAt(usize),
+    IntoFolderAt { folder_id: String, slot: usize },
+    IntoFolderEnd(String),
+    MergeFolderInto(String),
+}
+
+/// Zone d'interface survolée (permet de n'effacer la cible qu'en quittant la zone active).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HoverZone {
+    TopSlot(usize),
+    TopTextCard(String),
+    FolderHeader(String),
+    FolderEmpty(String),
+    FolderSlot(String, usize),
+    FolderTextCard(String, String),
+    SidebarBottom,
+}
+
+/// État temps réel d'une opération de drag-and-drop dans la barre latérale.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DragState {
+    pub item: DragItem,
+    pub origin: Option<iced::Point>,
+    pub cursor: Option<iced::Point>,
+    pub active: bool,
+    pub hover_zone: Option<HoverZone>,
+    pub hovered_target: Option<DropTarget>,
+}
+
+impl DragState {
+    pub fn pending(item: DragItem) -> Self {
+        Self {
+            item,
+            origin: None,
+            cursor: None,
+            active: false,
+            hover_zone: None,
+            hovered_target: None,
+        }
+    }
+}
+
 /// Sous-mode de la modale *Importare Textum*.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ImportMode {
@@ -279,6 +374,7 @@ pub enum ImportMode {
 
 /// Fenêtre modale active superposée à l'espace de travail.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::large_enum_variant)]
 pub enum ActiveModal {
     None,
     Import {
@@ -287,7 +383,10 @@ pub enum ActiveModal {
         author: String,
         source_lang: LanguageChoice,
         target_lang: LanguageChoice,
+        folder_choice: FolderChoice,
         selected_json_path: Option<PathBuf>,
+        json_detected_folder: Option<String>,
+        json_detected_title: Option<String>,
         selected_zip_path: Option<PathBuf>,
         zip_preview: Vec<TextSummary>,
         overwrite_existing: bool,
@@ -310,6 +409,28 @@ pub enum ActiveModal {
         text_id: String,
         title: String,
         author: String,
+        folder_choice: FolderChoice,
+    },
+    CreateFolder {
+        name: String,
+        selected_text_ids: Vec<String>,
+        error: Option<String>,
+    },
+    EditFolder {
+        folder_id: String,
+        name: String,
+        error: Option<String>,
+    },
+    ConfirmDeleteFolder {
+        folder_id: String,
+        name: String,
+        text_count: usize,
+    },
+    MergeFolders {
+        selected_folder_ids: Vec<String>,
+        use_first_name: bool,
+        custom_name: String,
+        error: Option<String>,
     },
     Merge {
         selected_ids: Vec<String>,

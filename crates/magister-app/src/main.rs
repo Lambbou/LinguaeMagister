@@ -4,11 +4,15 @@ mod state;
 mod theme;
 mod views;
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use iced::event;
+use iced::keyboard;
+use iced::mouse;
 use iced::widget::{column, stack, text_editor};
-use iced::{Element, Length, Size, Task, Theme};
+use iced::{Element, Length, Point, Size, Subscription, Task, Theme};
 
 use magister_core::gemini::{
     resolve_gemini_api_key, GeminiClient, GenerateTextRequest, ImagePayload, OcrImportRequest,
@@ -17,17 +21,19 @@ use magister_core::leitner::{compute_box_stats, LeitnerState};
 use magister_core::roman_calendar::{
     build_month_days, resolve_today_date, to_roman_numeral, CalendarEra, SeasonalTheme,
 };
-use magister_core::text_ops::{create_document_from_raw, merge_documents};
+use magister_core::text_ops::{adjusted_insert_index, create_document_from_raw, merge_documents};
 use magister_core::{
-    export_texts_to_zip, import_texts_from_zip, inspect_text_archive, launch_update_installer,
-    open_in_system, resolve_app_paths, AppStorageLayout, ArchiveConflictPolicy,
-    ArchiveExportReport, DayId, DualStorage, ExerciseBank, ExerciseKind, InstallerLaunchOutcome,
-    RuntimeDataMode, StorageBackend, TextDocument, TextSummary, UpdateClient, UpdateInfo,
-    WeeklyPlannerState, APP_VERSION,
+    build_library_tree, export_texts_to_zip, import_texts_from_zip, inspect_text_archive,
+    launch_update_installer, open_in_system, resolve_app_paths, AppStorageLayout,
+    ArchiveConflictPolicy, ArchiveExportReport, DayId, DualStorage, ExerciseBank, ExerciseKind,
+    InstallerLaunchOutcome, LibraryEntryId, RuntimeDataMode, StorageBackend, TextDocument,
+    TextFolder, TextSummary, TopLevelEntry, UpdateClient, UpdateInfo, WeeklyPlannerState,
+    APP_VERSION,
 };
 
 use crate::state::{
-    ActiveModal, ActiveTab, ImportMode, LanguageChoice, QuizSession, RomanCalendarState,
+    ActiveModal, ActiveTab, DragItem, DragState, DropTarget, FolderChoice, HoverZone, ImportMode,
+    LanguageChoice, QuizSession, RomanCalendarState,
 };
 use crate::theme::{
     ThemeMode, FONT_CARDO_BOLD_BYTES, FONT_CARDO_ITALIC_BYTES, FONT_CARDO_REGULAR_BYTES,
@@ -47,6 +53,7 @@ use crate::views::seasonal::{
 fn main() -> iced::Result {
     let window_icon = iced::window::icon::from_file_data(LOGO_SIGILLUM_WINDOW_PNG_BYTES, None).ok();
 
+    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
     let mut window_settings = iced::window::Settings {
         size: Size::new(1380.0, 880.0),
         icon: window_icon,
@@ -66,6 +73,7 @@ fn main() -> iced::Result {
         MagisterApp::view,
     )
     .theme(MagisterApp::theme)
+    .subscription(MagisterApp::subscription)
     .font(FONT_CARDO_REGULAR_BYTES)
     .font(FONT_CARDO_BOLD_BYTES)
     .font(FONT_CARDO_ITALIC_BYTES)
@@ -88,6 +96,18 @@ pub enum Message {
 
     // Bibliothèque & lecture
     SelectText(String),
+    ToggleFolderExpanded(String),
+
+    // Drag-and-drop dans l'Index Textuum
+    DragPointerDown(DragItem),
+    DragCursorMoved(Point),
+    DragHoverZone {
+        zone: HoverZone,
+        target: DropTarget,
+    },
+    DragLeaveZone(HoverZone),
+    DragReleased,
+    DragCancelled,
 
     // Gestion des modales
     CloseModal,
@@ -97,6 +117,10 @@ pub enum Message {
     OpenExportModal,
     OpenGenerateModal,
     OpenEditModal(String),
+    OpenCreateFolderModal,
+    OpenEditFolderModal(String),
+    OpenDeleteFolderConfirm(String, String, usize),
+    OpenMergeFoldersModal,
     OpenMergeModal,
     OpenDeleteConfirm(String, String),
 
@@ -106,6 +130,7 @@ pub enum Message {
     ImportAuthorChanged(String),
     ImportSourceLangChanged(LanguageChoice),
     ImportTargetLangChanged(LanguageChoice),
+    ImportFolderChoiceChanged(FolderChoice),
     ImportRawEditorAction(text_editor::Action),
     PickImportJsonFile,
     ImportJsonFilePicked(Option<PathBuf>),
@@ -145,7 +170,22 @@ pub enum Message {
     // Formulaire Emendare Textum
     EditTitleChanged(String),
     EditAuthorChanged(String),
+    EditFolderChoiceChanged(FolderChoice),
     SubmitEditMeta,
+
+    // Formulaires Scrinia (Créer, Renommer, Supprimer, Fusionner)
+    CreateFolderNameChanged(String),
+    ToggleCreateFolderText(String, bool),
+    SubmitCreateFolder,
+    EditFolderNameChanged(String),
+    SubmitEditFolder,
+    ConfirmDeleteFolder,
+    ToggleMergeFolderSelection(String, bool),
+    MoveMergeFolderUp(usize),
+    MoveMergeFolderDown(usize),
+    MergeFoldersUseFirstNameToggled(bool),
+    MergeFoldersCustomNameChanged(String),
+    SubmitMergeFolders,
 
     // Formulaire Fondere Textus
     ToggleMergeSelection(String, bool),
@@ -199,6 +239,9 @@ pub struct MagisterApp {
     theme_mode: ThemeMode,
 
     // Lecteur interlinéaire
+    folders: Vec<TextFolder>,
+    expanded_folders: HashSet<String>,
+    drag_state: Option<DragState>,
     texts: Vec<TextSummary>,
     selected_text: Option<TextDocument>,
     show_interlinear: bool,
@@ -291,6 +334,7 @@ impl MagisterApp {
         let exercise_bank =
             ExerciseBank::load_embedded().expect("chargement des 900 exercices embarqués");
 
+        let folders = storage.list_folders().unwrap_or_default();
         let texts = storage.list_texts().unwrap_or_default();
         let selected_text = texts
             .first()
@@ -319,6 +363,9 @@ impl MagisterApp {
             exercise_bank,
             active_tab: ActiveTab::Home,
             theme_mode: ThemeMode::ParchmentLight,
+            folders,
+            expanded_folders: HashSet::new(),
+            drag_state: None,
             texts,
             selected_text,
             show_interlinear: true,
@@ -347,6 +394,26 @@ impl MagisterApp {
 
     fn theme(&self) -> Theme {
         self.theme_mode.iced_theme()
+    }
+
+    fn subscription(&self) -> Subscription<Message> {
+        if self.drag_state.is_some() {
+            event::listen_with(|evt, _status, _window| match evt {
+                iced::Event::Mouse(mouse::Event::CursorMoved { position }) => {
+                    Some(Message::DragCursorMoved(position))
+                }
+                iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+                    Some(Message::DragReleased)
+                }
+                iced::Event::Keyboard(keyboard::Event::KeyPressed {
+                    key: keyboard::Key::Named(keyboard::key::Named::Escape),
+                    ..
+                }) => Some(Message::DragCancelled),
+                _ => None,
+            })
+        } else {
+            Subscription::none()
+        }
     }
 
     fn has_configured_api_key(&self) -> bool {
@@ -392,7 +459,10 @@ impl MagisterApp {
             author: String::new(),
             source_lang: LanguageChoice::find_or_default(&sources, "lat"),
             target_lang: LanguageChoice::find_or_default(&targets, "fra"),
+            folder_choice: FolderChoice::root(),
             selected_json_path: None,
+            json_detected_folder: None,
+            json_detected_title: None,
             selected_zip_path: None,
             zip_preview: Vec::new(),
             overwrite_existing: true,
@@ -403,6 +473,10 @@ impl MagisterApp {
     }
 
     fn reload_library_selecting(&mut self, select_id: Option<&str>) {
+        match self.storage.list_folders() {
+            Ok(list) => self.folders = list,
+            Err(e) => self.status_error = Some(e.to_string()),
+        }
         match self.storage.list_texts() {
             Ok(list) => {
                 self.texts = list;
@@ -420,6 +494,213 @@ impl MagisterApp {
         }
     }
 
+    fn top_level_entry_ids(&self) -> Vec<LibraryEntryId> {
+        build_library_tree(&self.folders, &self.texts)
+            .into_iter()
+            .map(|e| match e {
+                TopLevelEntry::Folder { folder, .. } => LibraryEntryId::Folder(folder.id.clone()),
+                TopLevelEntry::Text(t) => LibraryEntryId::Text(t.id.clone()),
+            })
+            .collect()
+    }
+
+    fn folder_text_ids(&self, folder_id: &str) -> Vec<String> {
+        let mut children: Vec<&TextSummary> = self
+            .texts
+            .iter()
+            .filter(|t| t.folder_id.as_deref() == Some(folder_id))
+            .collect();
+        children.sort_by(|a, b| (a.sort_order, a.id.as_str()).cmp(&(b.sort_order, b.id.as_str())));
+        children.into_iter().map(|t| t.id.clone()).collect()
+    }
+
+    fn apply_drop(&mut self, item: DragItem, target: DropTarget) {
+        let res: Result<(), String> = match (item, target) {
+            (DragItem::Text(tid), DropTarget::TopLevelAt(slot)) => {
+                let current_folder = self
+                    .texts
+                    .iter()
+                    .find(|t| t.id == tid)
+                    .and_then(|t| t.folder_id.clone());
+                let is_root = current_folder
+                    .as_deref()
+                    .is_none_or(|fid| !self.folders.iter().any(|f| f.id == fid));
+
+                if is_root {
+                    let mut top_ids = self.top_level_entry_ids();
+                    let needle = LibraryEntryId::Text(tid.clone());
+                    if let Some(old_idx) = top_ids.iter().position(|e| e == &needle) {
+                        if let Some(new_idx) =
+                            adjusted_insert_index(old_idx, slot, top_ids.len())
+                        {
+                            let moved = top_ids.remove(old_idx);
+                            top_ids.insert(new_idx, moved);
+                            self.storage
+                                .reorder_top_level(&top_ids)
+                                .map_err(|e| e.to_string())
+                        } else {
+                            Ok(())
+                        }
+                    } else {
+                        Ok(())
+                    }
+                } else {
+                    self.storage
+                        .move_text_to_folder(&tid, None, Some(slot))
+                        .map_err(|e| e.to_string())
+                }
+            }
+            (DragItem::Text(tid), DropTarget::IntoFolderAt { folder_id, slot }) => {
+                let current_folder = self
+                    .texts
+                    .iter()
+                    .find(|t| t.id == tid)
+                    .and_then(|t| t.folder_id.clone());
+
+                let op = if current_folder.as_deref() == Some(folder_id.as_str()) {
+                    let mut ids = self.folder_text_ids(&folder_id);
+                    if let Some(old_idx) = ids.iter().position(|id| id == &tid) {
+                        if let Some(new_idx) = adjusted_insert_index(old_idx, slot, ids.len()) {
+                            let moved = ids.remove(old_idx);
+                            ids.insert(new_idx, moved);
+                            self.storage
+                                .reorder_folder_texts(&folder_id, &ids)
+                                .map_err(|e| e.to_string())
+                        } else {
+                            Ok(())
+                        }
+                    } else {
+                        Ok(())
+                    }
+                } else {
+                    self.storage
+                        .move_text_to_folder(&tid, Some(&folder_id), Some(slot))
+                        .map_err(|e| e.to_string())
+                };
+                if op.is_ok() {
+                    self.expanded_folders.insert(folder_id);
+                }
+                op
+            }
+            (DragItem::Text(tid), DropTarget::IntoFolderEnd(folder_id)) => {
+                let current_folder = self
+                    .texts
+                    .iter()
+                    .find(|t| t.id == tid)
+                    .and_then(|t| t.folder_id.clone());
+                let op = if current_folder.as_deref() == Some(folder_id.as_str()) {
+                    Ok(())
+                } else {
+                    self.storage
+                        .move_text_to_folder(&tid, Some(&folder_id), None)
+                        .map_err(|e| e.to_string())
+                };
+                if op.is_ok() {
+                    self.expanded_folders.insert(folder_id);
+                }
+                op
+            }
+            (DragItem::Folder(fid), DropTarget::TopLevelAt(slot)) => {
+                let mut top_ids = self.top_level_entry_ids();
+                let needle = LibraryEntryId::Folder(fid);
+                if let Some(old_idx) = top_ids.iter().position(|e| e == &needle) {
+                    if let Some(new_idx) = adjusted_insert_index(old_idx, slot, top_ids.len()) {
+                        let moved = top_ids.remove(old_idx);
+                        top_ids.insert(new_idx, moved);
+                        self.storage
+                            .reorder_top_level(&top_ids)
+                            .map_err(|e| e.to_string())
+                    } else {
+                        Ok(())
+                    }
+                } else {
+                    Ok(())
+                }
+            }
+            (DragItem::Folder(fid), DropTarget::MergeFolderInto(target_fid)) => {
+                if fid == target_fid {
+                    Ok(())
+                } else {
+                    let op = self
+                        .storage
+                        .merge_folders(&[target_fid.clone(), fid], None)
+                        .map_err(|e| e.to_string());
+                    if op.is_ok() {
+                        self.expanded_folders.insert(target_fid);
+                    }
+                    op.map(|_| ())
+                }
+            }
+            (DragItem::Text(_), DropTarget::MergeFolderInto(_))
+            | (DragItem::Folder(_), DropTarget::IntoFolderAt { .. })
+            | (DragItem::Folder(_), DropTarget::IntoFolderEnd(_)) => Ok(()),
+        };
+
+        if let Err(err) = res {
+            self.status_error = Some(err);
+        } else {
+            self.status_error = None;
+        }
+        self.reload_library_selecting(None);
+    }
+
+    fn is_valid_drop_target(&self, item: &DragItem, target: &DropTarget) -> bool {
+        match (item, target) {
+            (DragItem::Folder(fid), DropTarget::MergeFolderInto(tfid)) => fid != tfid,
+            (DragItem::Folder(_), DropTarget::IntoFolderAt { .. })
+            | (DragItem::Folder(_), DropTarget::IntoFolderEnd(_))
+            | (DragItem::Text(_), DropTarget::MergeFolderInto(_)) => false,
+            (DragItem::Folder(fid), DropTarget::TopLevelAt(slot)) => {
+                let top_ids = self.top_level_entry_ids();
+                let needle = LibraryEntryId::Folder(fid.clone());
+                top_ids
+                    .iter()
+                    .position(|e| e == &needle)
+                    .and_then(|old_idx| adjusted_insert_index(old_idx, *slot, top_ids.len()))
+                    .is_some()
+            }
+            (DragItem::Text(tid), DropTarget::TopLevelAt(slot)) => {
+                let current_folder = self
+                    .texts
+                    .iter()
+                    .find(|t| t.id == *tid)
+                    .and_then(|t| t.folder_id.as_deref());
+                let is_root = current_folder
+                    .is_none_or(|fid| !self.folders.iter().any(|f| f.id == fid));
+                if !is_root {
+                    return true;
+                }
+                let top_ids = self.top_level_entry_ids();
+                let needle = LibraryEntryId::Text(tid.clone());
+                top_ids
+                    .iter()
+                    .position(|e| e == &needle)
+                    .and_then(|old_idx| adjusted_insert_index(old_idx, *slot, top_ids.len()))
+                    .is_some()
+            }
+            (DragItem::Text(tid), DropTarget::IntoFolderAt { folder_id, slot }) => {
+                let current_folder = self
+                    .texts
+                    .iter()
+                    .find(|t| t.id == *tid)
+                    .and_then(|t| t.folder_id.as_deref());
+                if current_folder != Some(folder_id.as_str()) {
+                    return true;
+                }
+                let ids = self.folder_text_ids(folder_id);
+                ids.iter()
+                    .position(|id| id == tid)
+                    .and_then(|old_idx| adjusted_insert_index(old_idx, *slot, ids.len()))
+                    .is_some()
+            }
+            (DragItem::Text(tid), DropTarget::IntoFolderEnd(folder_id)) => self
+                .texts
+                .iter()
+                .find(|t| t.id == *tid)
+                .is_some_and(|t| t.folder_id.as_deref() != Some(folder_id.as_str())),
+        }
+    }
+
     fn quiz_mut(&mut self, kind: ExerciseKind) -> &mut QuizSession {
         match kind {
             ExerciseKind::Declension => &mut self.declension_quiz,
@@ -430,6 +711,7 @@ impl MagisterApp {
     fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::SwitchTab(tab) => {
+                self.drag_state = None;
                 self.active_tab = tab;
                 Task::none()
             }
@@ -472,11 +754,84 @@ impl MagisterApp {
                 }
                 Task::none()
             }
+            Message::ToggleFolderExpanded(fid) => {
+                if !self.expanded_folders.remove(&fid) {
+                    self.expanded_folders.insert(fid);
+                }
+                Task::none()
+            }
+
+            // --- Drag-and-Drop Handlers ---
+            Message::DragPointerDown(item) => {
+                self.drag_state = Some(DragState::pending(item));
+                Task::none()
+            }
+            Message::DragCursorMoved(pos) => {
+                if let Some(ds) = &mut self.drag_state {
+                    let origin = *ds.origin.get_or_insert(pos);
+                    ds.cursor = Some(pos);
+                    if !ds.active {
+                        let dx = pos.x - origin.x;
+                        let dy = pos.y - origin.y;
+                        if (dx * dx + dy * dy).sqrt() >= 5.0 {
+                            ds.active = true;
+                        }
+                    }
+                }
+                Task::none()
+            }
+            Message::DragHoverZone { zone, target } => {
+                let maybe_item = self
+                    .drag_state
+                    .as_ref()
+                    .filter(|d| d.active)
+                    .map(|d| d.item.clone());
+                if let Some(item) = maybe_item {
+                    let valid = self.is_valid_drop_target(&item, &target);
+                    if let Some(ds) = &mut self.drag_state {
+                        ds.hover_zone = Some(zone);
+                        ds.hovered_target = valid.then_some(target);
+                    }
+                }
+                Task::none()
+            }
+            Message::DragLeaveZone(zone) => {
+                if let Some(ds) = &mut self.drag_state {
+                    if ds.hover_zone.as_ref() == Some(&zone) {
+                        ds.hover_zone = None;
+                        ds.hovered_target = None;
+                    }
+                }
+                Task::none()
+            }
+            Message::DragReleased => {
+                let Some(drag) = self.drag_state.take() else {
+                    return Task::none();
+                };
+                if !drag.active {
+                    match drag.item {
+                        DragItem::Text(id) => return self.update(Message::SelectText(id)),
+                        DragItem::Folder(fid) => {
+                            return self.update(Message::ToggleFolderExpanded(fid))
+                        }
+                    }
+                }
+                if let Some(target) = drag.hovered_target {
+                    self.apply_drop(drag.item, target);
+                }
+                Task::none()
+            }
+            Message::DragCancelled => {
+                self.drag_state = None;
+                Task::none()
+            }
+
             Message::CloseModal => {
                 self.modal = ActiveModal::None;
                 Task::none()
             }
             Message::OpenImportModal => {
+                self.drag_state = None;
                 self.open_import_with_mode(ImportMode::RawText);
                 Task::none()
             }
@@ -485,6 +840,7 @@ impl MagisterApp {
                 Task::none()
             }
             Message::OpenPhotoImportModal => {
+                self.drag_state = None;
                 self.open_import_with_mode(ImportMode::PhotoOcr);
                 Task::none()
             }
@@ -497,6 +853,7 @@ impl MagisterApp {
                 Task::none()
             }
             Message::OpenGenerateModal => {
+                self.drag_state = None;
                 let sources = LanguageChoice::sources();
                 let targets = LanguageChoice::targets();
                 self.generate_prompt_editor = text_editor::Content::new();
@@ -510,16 +867,61 @@ impl MagisterApp {
                 Task::none()
             }
             Message::OpenEditModal(id) => {
+                self.drag_state = None;
                 if let Some(summary) = self.texts.iter().find(|t| t.id == id) {
+                    let choices = FolderChoice::list(&self.folders);
+                    let folder_choice =
+                        FolderChoice::find_or_root(&choices, summary.folder_id.as_deref());
                     self.modal = ActiveModal::EditMeta {
                         text_id: id,
                         title: summary.title.clone(),
                         author: summary.author.clone(),
+                        folder_choice,
                     };
                 }
                 Task::none()
             }
+            Message::OpenCreateFolderModal => {
+                self.drag_state = None;
+                self.modal = ActiveModal::CreateFolder {
+                    name: String::new(),
+                    selected_text_ids: Vec::new(),
+                    error: None,
+                };
+                Task::none()
+            }
+            Message::OpenEditFolderModal(folder_id) => {
+                self.drag_state = None;
+                if let Some(f) = self.folders.iter().find(|f| f.id == folder_id) {
+                    self.modal = ActiveModal::EditFolder {
+                        folder_id,
+                        name: f.name.clone(),
+                        error: None,
+                    };
+                }
+                Task::none()
+            }
+            Message::OpenDeleteFolderConfirm(folder_id, name, text_count) => {
+                self.drag_state = None;
+                self.modal = ActiveModal::ConfirmDeleteFolder {
+                    folder_id,
+                    name,
+                    text_count,
+                };
+                Task::none()
+            }
+            Message::OpenMergeFoldersModal => {
+                self.drag_state = None;
+                self.modal = ActiveModal::MergeFolders {
+                    selected_folder_ids: Vec::new(),
+                    use_first_name: true,
+                    custom_name: String::new(),
+                    error: None,
+                };
+                Task::none()
+            }
             Message::OpenMergeModal => {
+                self.drag_state = None;
                 self.modal = ActiveModal::Merge {
                     selected_ids: Vec::new(),
                     use_first_meta: true,
@@ -530,6 +932,7 @@ impl MagisterApp {
                 Task::none()
             }
             Message::OpenDeleteConfirm(text_id, title) => {
+                self.drag_state = None;
                 self.modal = ActiveModal::ConfirmDelete { text_id, title };
                 Task::none()
             }
@@ -566,6 +969,12 @@ impl MagisterApp {
                 }
                 Task::none()
             }
+            Message::ImportFolderChoiceChanged(choice) => {
+                if let ActiveModal::Import { folder_choice, .. } = &mut self.modal {
+                    *folder_choice = choice;
+                }
+                Task::none()
+            }
             Message::ImportRawEditorAction(action) => {
                 self.raw_import_editor.perform(action);
                 Task::none()
@@ -587,11 +996,32 @@ impl MagisterApp {
             Message::ImportJsonFilePicked(maybe_path) => {
                 if let ActiveModal::Import {
                     selected_json_path,
+                    json_detected_folder,
+                    json_detected_title,
                     error,
                     ..
                 } = &mut self.modal
                 {
                     if let Some(p) = maybe_path {
+                        let parsed = std::fs::read_to_string(&p)
+                            .ok()
+                            .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok());
+                        *json_detected_folder = parsed.as_ref().and_then(|v| {
+                            v.get("folder")
+                                .or_else(|| v.get("folderName"))
+                                .or_else(|| v.get("dossier"))
+                                .and_then(|f| f.as_str())
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(ToOwned::to_owned)
+                        });
+                        *json_detected_title = parsed.as_ref().and_then(|v| {
+                            v.get("title")
+                                .and_then(|t| t.as_str())
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(ToOwned::to_owned)
+                        });
                         *selected_json_path = Some(p);
                         *error = None;
                     }
@@ -722,6 +1152,7 @@ impl MagisterApp {
                             author,
                             source_lang,
                             target_lang,
+                            folder_choice,
                             error,
                             ..
                         } = &mut self.modal
@@ -741,11 +1172,16 @@ impl MagisterApp {
                             target_lang.code,
                             &raw_text,
                         ) {
-                            Ok(doc) => {
+                            Ok(mut doc) => {
+                                doc.folder_id = folder_choice.id.clone();
+                                let expand_fid = doc.folder_id.clone();
                                 if let Err(e) = self.storage.save_text(&doc) {
                                     *error = Some(e.to_string());
                                 } else {
                                     let new_id = doc.id.clone();
+                                    if let Some(fid) = expand_fid {
+                                        self.expanded_folders.insert(fid);
+                                    }
                                     self.modal = ActiveModal::None;
                                     self.reload_library_selecting(Some(&new_id));
                                 }
@@ -757,6 +1193,7 @@ impl MagisterApp {
                     ImportMode::JsonFile => {
                         let ActiveModal::Import {
                             selected_json_path,
+                            folder_choice,
                             error,
                             ..
                         } = &mut self.modal
@@ -767,6 +1204,7 @@ impl MagisterApp {
                             *error = Some("Fasciculus JSON deligendus est.".to_string());
                             return Task::none();
                         };
+                        let fallback_folder_id = folder_choice.id.clone();
                         match std::fs::read_to_string(&path)
                             .map_err(|e| e.to_string())
                             .and_then(|raw| {
@@ -781,12 +1219,19 @@ impl MagisterApp {
                                         Some("Tabula JSON invalida : deest 'content'.".to_string());
                                     return Task::none();
                                 }
-                                if let Err(e) = self.storage.save_text(&doc) {
-                                    *error = Some(e.to_string());
-                                } else {
-                                    let new_id = doc.id.clone();
-                                    self.modal = ActiveModal::None;
-                                    self.reload_library_selecting(Some(&new_id));
+                                if doc.folder.is_none() && doc.folder_id.is_none() {
+                                    doc.folder_id = fallback_folder_id;
+                                }
+                                match self.storage.import_text_document(&doc) {
+                                    Ok(saved) => {
+                                        let new_id = saved.id.clone();
+                                        if let Some(fid) = saved.folder_id {
+                                            self.expanded_folders.insert(fid);
+                                        }
+                                        self.modal = ActiveModal::None;
+                                        self.reload_library_selecting(Some(&new_id));
+                                    }
+                                    Err(e) => *error = Some(e.to_string()),
                                 }
                             }
                             Err(msg) => *error = Some(msg),
@@ -833,11 +1278,12 @@ impl MagisterApp {
                         Task::none()
                     }
                     ImportMode::PhotoOcr => {
-                        let (img_paths, src_code, tgt_code) = match &mut self.modal {
+                        let (img_paths, src_code, tgt_code, chosen_folder_id) = match &mut self.modal {
                             ActiveModal::Import {
                                 selected_image_paths,
                                 source_lang,
                                 target_lang,
+                                folder_choice,
                                 error,
                                 ..
                             } => {
@@ -849,6 +1295,7 @@ impl MagisterApp {
                                     selected_image_paths.clone(),
                                     source_lang.code.to_string(),
                                     target_lang.code.to_string(),
+                                    folder_choice.id.clone(),
                                 )
                             }
                             _ => return Task::none(),
@@ -896,10 +1343,11 @@ impl MagisterApp {
 
                         Task::perform(
                             async move {
-                                let doc = client
+                                let mut doc = client
                                     .import_text_from_images(&req)
                                     .await
                                     .map_err(|e| e.to_string())?;
+                                doc.folder_id = chosen_folder_id;
                                 storage.save_text(&doc).map_err(|e| e.to_string())?;
                                 Ok(doc)
                             },
@@ -1189,6 +1637,9 @@ impl MagisterApp {
                 match res {
                     Ok(doc) => {
                         let id = doc.id.clone();
+                        if let Some(fid) = doc.folder_id {
+                            self.expanded_folders.insert(fid);
+                        }
                         self.modal = ActiveModal::None;
                         self.status_error = None;
                         self.reload_library_selecting(Some(&id));
@@ -1218,26 +1669,267 @@ impl MagisterApp {
                 }
                 Task::none()
             }
+            Message::EditFolderChoiceChanged(choice) => {
+                if let ActiveModal::EditMeta { folder_choice, .. } = &mut self.modal {
+                    *folder_choice = choice;
+                }
+                Task::none()
+            }
             Message::SubmitEditMeta => {
                 if let ActiveModal::EditMeta {
                     text_id,
                     title,
                     author,
+                    folder_choice,
                 } = &self.modal
                 {
                     if title.trim().is_empty() {
                         return Task::none();
                     }
                     let id = text_id.clone();
+                    let target_folder = folder_choice.id.clone();
+                    let prev_folder = self
+                        .texts
+                        .iter()
+                        .find(|t| t.id == id)
+                        .and_then(|t| t.folder_id.clone());
+
                     match self
                         .storage
                         .update_text_meta(&id, Some(title), Some(author))
                     {
                         Ok(_) => {
+                            if prev_folder != target_folder {
+                                if let Err(e) = self.storage.move_text_to_folder(
+                                    &id,
+                                    target_folder.as_deref(),
+                                    None,
+                                ) {
+                                    self.status_error = Some(e.to_string());
+                                    return Task::none();
+                                }
+                                if let Some(fid) = target_folder {
+                                    self.expanded_folders.insert(fid);
+                                }
+                            }
                             self.modal = ActiveModal::None;
                             self.reload_library_selecting(Some(&id));
                         }
                         Err(e) => self.status_error = Some(e.to_string()),
+                    }
+                }
+                Task::none()
+            }
+
+            // --- Scrinia (Folder) CRUD & Merge Handlers ---
+            Message::CreateFolderNameChanged(val) => {
+                if let ActiveModal::CreateFolder { name, error, .. } = &mut self.modal {
+                    *name = val;
+                    *error = None;
+                }
+                Task::none()
+            }
+            Message::ToggleCreateFolderText(tid, checked) => {
+                if let ActiveModal::CreateFolder {
+                    selected_text_ids, ..
+                } = &mut self.modal
+                {
+                    if checked {
+                        if !selected_text_ids.contains(&tid) {
+                            selected_text_ids.push(tid);
+                        }
+                    } else {
+                        selected_text_ids.retain(|x| x != &tid);
+                    }
+                }
+                Task::none()
+            }
+            Message::SubmitCreateFolder => {
+                let (name, text_ids) = match &mut self.modal {
+                    ActiveModal::CreateFolder {
+                        name,
+                        selected_text_ids,
+                        error,
+                    } => {
+                        if name.trim().is_empty() {
+                            *error = Some("Nomen scrinii vacuum esse non potest.".to_string());
+                            return Task::none();
+                        }
+                        (name.trim().to_string(), selected_text_ids.clone())
+                    }
+                    _ => return Task::none(),
+                };
+                match self.storage.create_folder(&name) {
+                    Ok(folder) => {
+                        for tid in &text_ids {
+                            if let Err(e) =
+                                self.storage.move_text_to_folder(tid, Some(&folder.id), None)
+                            {
+                                self.status_error = Some(e.to_string());
+                            }
+                        }
+                        self.expanded_folders.insert(folder.id);
+                        self.modal = ActiveModal::None;
+                        self.reload_library_selecting(None);
+                    }
+                    Err(e) => {
+                        if let ActiveModal::CreateFolder { error, .. } = &mut self.modal {
+                            *error = Some(e.to_string());
+                        }
+                    }
+                }
+                Task::none()
+            }
+            Message::EditFolderNameChanged(val) => {
+                if let ActiveModal::EditFolder { name, error, .. } = &mut self.modal {
+                    *name = val;
+                    *error = None;
+                }
+                Task::none()
+            }
+            Message::SubmitEditFolder => {
+                let (fid, new_name) = match &mut self.modal {
+                    ActiveModal::EditFolder {
+                        folder_id,
+                        name,
+                        error,
+                    } => {
+                        if name.trim().is_empty() {
+                            *error = Some("Nomen scrinii vacuum esse non potest.".to_string());
+                            return Task::none();
+                        }
+                        (folder_id.clone(), name.trim().to_string())
+                    }
+                    _ => return Task::none(),
+                };
+                match self.storage.rename_folder(&fid, &new_name) {
+                    Ok(_) => {
+                        self.modal = ActiveModal::None;
+                        self.reload_library_selecting(None);
+                    }
+                    Err(e) => {
+                        if let ActiveModal::EditFolder { error, .. } = &mut self.modal {
+                            *error = Some(e.to_string());
+                        }
+                    }
+                }
+                Task::none()
+            }
+            Message::ConfirmDeleteFolder => {
+                if let ActiveModal::ConfirmDeleteFolder { folder_id, .. } = &self.modal {
+                    let fid = folder_id.clone();
+                    match self.storage.delete_folder(&fid) {
+                        Ok(_) => {
+                            self.expanded_folders.remove(&fid);
+                            self.modal = ActiveModal::None;
+                            self.reload_library_selecting(None);
+                        }
+                        Err(e) => self.status_error = Some(e.to_string()),
+                    }
+                }
+                Task::none()
+            }
+            Message::ToggleMergeFolderSelection(fid, checked) => {
+                if let ActiveModal::MergeFolders {
+                    selected_folder_ids,
+                    error,
+                    ..
+                } = &mut self.modal
+                {
+                    if checked {
+                        if !selected_folder_ids.contains(&fid) {
+                            selected_folder_ids.push(fid);
+                        }
+                    } else {
+                        selected_folder_ids.retain(|x| x != &fid);
+                    }
+                    *error = None;
+                }
+                Task::none()
+            }
+            Message::MoveMergeFolderUp(idx) => {
+                if let ActiveModal::MergeFolders {
+                    selected_folder_ids,
+                    ..
+                } = &mut self.modal
+                {
+                    if idx > 0 && idx < selected_folder_ids.len() {
+                        selected_folder_ids.swap(idx, idx - 1);
+                    }
+                }
+                Task::none()
+            }
+            Message::MoveMergeFolderDown(idx) => {
+                if let ActiveModal::MergeFolders {
+                    selected_folder_ids,
+                    ..
+                } = &mut self.modal
+                {
+                    if idx + 1 < selected_folder_ids.len() {
+                        selected_folder_ids.swap(idx, idx + 1);
+                    }
+                }
+                Task::none()
+            }
+            Message::MergeFoldersUseFirstNameToggled(val) => {
+                if let ActiveModal::MergeFolders {
+                    use_first_name,
+                    error,
+                    ..
+                } = &mut self.modal
+                {
+                    *use_first_name = val;
+                    *error = None;
+                }
+                Task::none()
+            }
+            Message::MergeFoldersCustomNameChanged(val) => {
+                if let ActiveModal::MergeFolders {
+                    custom_name, error, ..
+                } = &mut self.modal
+                {
+                    *custom_name = val;
+                    *error = None;
+                }
+                Task::none()
+            }
+            Message::SubmitMergeFolders => {
+                let (ids, use_first, custom_name) = match &self.modal {
+                    ActiveModal::MergeFolders {
+                        selected_folder_ids,
+                        use_first_name,
+                        custom_name,
+                        ..
+                    } => (
+                        selected_folder_ids.clone(),
+                        *use_first_name,
+                        (!use_first_name).then(|| custom_name.clone()),
+                    ),
+                    _ => return Task::none(),
+                };
+                if !use_first
+                    && custom_name
+                        .as_deref()
+                        .is_none_or(|s| s.trim().is_empty())
+                {
+                    if let ActiveModal::MergeFolders { error, .. } = &mut self.modal {
+                        *error = Some("Nomen scrinii novi deest.".to_string());
+                    }
+                    return Task::none();
+                }
+                match self.storage.merge_folders(&ids, custom_name.as_deref()) {
+                    Ok(merged) => {
+                        for removed_id in ids.iter().skip(1) {
+                            self.expanded_folders.remove(removed_id);
+                        }
+                        self.expanded_folders.insert(merged.id);
+                        self.modal = ActiveModal::None;
+                        self.reload_library_selecting(None);
+                    }
+                    Err(e) => {
+                        if let ActiveModal::MergeFolders { error, .. } = &mut self.modal {
+                            *error = Some(e.to_string());
+                        }
                     }
                 }
                 Task::none()
@@ -1663,6 +2355,9 @@ impl MagisterApp {
                 })
             }
             ActiveTab::Reader => view_reader(ReaderViewProps {
+                folders: &self.folders,
+                expanded_folders: &self.expanded_folders,
+                drag_state: self.drag_state.as_ref(),
                 texts: &self.texts,
                 selected_text: self.selected_text.as_ref(),
                 show_interlinear: self.show_interlinear,
@@ -1717,6 +2412,7 @@ impl MagisterApp {
 
         if let Some(modal_layer) = view_active_modal(ModalViewProps {
             modal: &self.modal,
+            folders: &self.folders,
             texts: &self.texts,
             selected_text_id: self.selected_text.as_ref().map(|d| d.id.as_str()),
             raw_import_editor: &self.raw_import_editor,
@@ -1933,5 +2629,185 @@ mod tests {
         let _ = app.update(Message::ToggleSeasonalBanner);
         assert!(!app.show_seasonal_banner);
         let _ = app.view();
+    }
+
+    #[test]
+    fn folders_drag_and_drop_merge_and_json_import_work_end_to_end() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (mut app, _) = MagisterApp::boot_in_dir(tmp.path().to_path_buf());
+        let _ = app.update(Message::SwitchTab(ActiveTab::Reader));
+
+        // 1. Importer 2 JSON avec dossier inexistant puis existant (casse différente)
+        let json1_path = tmp.path().join("athenaze_1.json");
+        std::fs::write(
+            &json1_path,
+            r#"{
+                "id": "ath-1",
+                "title": "Athenaze 1",
+                "author": "Balme",
+                "sourceLanguage": "grc",
+                "targetLanguage": "fra",
+                "folder": "Athenaze",
+                "content": [{ "type": "paragraph", "tokens": [{ "w": "Χαῖρε" }] }]
+            }"#,
+        )
+        .unwrap();
+        let json2_path = tmp.path().join("athenaze_2.json");
+        std::fs::write(
+            &json2_path,
+            r#"{
+                "id": "ath-2",
+                "title": "Athenaze 2",
+                "author": "Balme",
+                "sourceLanguage": "grc",
+                "targetLanguage": "fra",
+                "folder": "athenaze",
+                "content": [{ "type": "paragraph", "tokens": [{ "w": "Ἔρρωσο" }] }]
+            }"#,
+        )
+        .unwrap();
+        let json3_path = tmp.path().join("root_text.json");
+        std::fs::write(
+            &json3_path,
+            r#"{
+                "id": "root-1",
+                "title": "Liber Solus",
+                "author": "Anon",
+                "sourceLanguage": "lat",
+                "targetLanguage": "fra",
+                "content": [{ "type": "paragraph", "tokens": [{ "w": "Salve" }] }]
+            }"#,
+        )
+        .unwrap();
+
+        for path in [&json1_path, &json2_path, &json3_path] {
+            let _ = app.update(Message::OpenImportModal);
+            let _ = app.update(Message::SetImportMode(ImportMode::JsonFile));
+            let _ = app.update(Message::ImportJsonFilePicked(Some(path.clone())));
+            let _ = app.view();
+            let _ = app.update(Message::SubmitImport);
+        }
+
+        assert_eq!(app.folders.len(), 1);
+        assert_eq!(app.texts.len(), 3);
+        let f_ath_id = app.folders[0].id.clone();
+        assert_eq!(app.folder_text_ids(&f_ath_id), vec!["ath-1", "ath-2"]);
+
+        // 2. Créer un second dossier via la modale en incluant "root-1"
+        let _ = app.update(Message::OpenCreateFolderModal);
+        let _ = app.update(Message::CreateFolderNameChanged("Varia".to_string()));
+        let _ = app.update(Message::ToggleCreateFolderText("root-1".to_string(), true));
+        let _ = app.view();
+        let _ = app.update(Message::SubmitCreateFolder);
+        assert_eq!(app.folders.len(), 2);
+        let f_varia_id = app
+            .folders
+            .iter()
+            .find(|f| f.name == "Varia")
+            .unwrap()
+            .id
+            .clone();
+
+        // 3. Renommer le dossier "Varia" -> "Miscellanea"
+        let _ = app.update(Message::OpenEditFolderModal(f_varia_id.clone()));
+        let _ = app.update(Message::EditFolderNameChanged("Miscellanea".to_string()));
+        let _ = app.update(Message::SubmitEditFolder);
+        assert_eq!(
+            app.folders
+                .iter()
+                .find(|f| f.id == f_varia_id)
+                .unwrap()
+                .name,
+            "Miscellanea"
+        );
+
+        // 4. Drag-and-drop : réordonner "ath-2" avant "ath-1" dans Athenaze
+        let _ = app.update(Message::DragPointerDown(DragItem::Text("ath-2".to_string())));
+        let _ = app.update(Message::DragCursorMoved(Point::new(100.0, 100.0)));
+        let _ = app.update(Message::DragCursorMoved(Point::new(100.0, 120.0)));
+        let _ = app.update(Message::DragHoverZone {
+            zone: HoverZone::FolderSlot(f_ath_id.clone(), 0),
+            target: DropTarget::IntoFolderAt {
+                folder_id: f_ath_id.clone(),
+                slot: 0,
+            },
+        });
+        let _ = app.view();
+        let _ = app.update(Message::DragReleased);
+        assert_eq!(app.folder_text_ids(&f_ath_id), vec!["ath-2", "ath-1"]);
+
+        // 5. Drag-and-drop : déplacer "root-1" hors de Miscellanea vers la racine (slot 0)
+        let _ = app.update(Message::DragPointerDown(DragItem::Text("root-1".to_string())));
+        let _ = app.update(Message::DragCursorMoved(Point::new(100.0, 100.0)));
+        let _ = app.update(Message::DragCursorMoved(Point::new(100.0, 130.0)));
+        let _ = app.update(Message::DragHoverZone {
+            zone: HoverZone::TopSlot(0),
+            target: DropTarget::TopLevelAt(0),
+        });
+        let _ = app.update(Message::DragReleased);
+        assert_eq!(
+            app.top_level_entry_ids()[0],
+            LibraryEntryId::Text("root-1".to_string())
+        );
+
+        // 6. Changer "root-1" de dossier via EditMeta -> Miscellanea
+        let _ = app.update(Message::OpenEditModal("root-1".to_string()));
+        let choices = FolderChoice::list(&app.folders);
+        let misc_choice = FolderChoice::find_or_root(&choices, Some(&f_varia_id));
+        let _ = app.update(Message::EditFolderChoiceChanged(misc_choice));
+        let _ = app.view();
+        let _ = app.update(Message::SubmitEditMeta);
+        assert_eq!(app.folder_text_ids(&f_varia_id), vec!["root-1"]);
+
+        // 7. Fusionner Miscellanea dans Athenaze via drag-and-drop
+        let _ = app.update(Message::DragPointerDown(DragItem::Folder(f_varia_id.clone())));
+        let _ = app.update(Message::DragCursorMoved(Point::new(100.0, 100.0)));
+        let _ = app.update(Message::DragCursorMoved(Point::new(100.0, 130.0)));
+        let _ = app.update(Message::DragHoverZone {
+            zone: HoverZone::FolderHeader(f_ath_id.clone()),
+            target: DropTarget::MergeFolderInto(f_ath_id.clone()),
+        });
+        let _ = app.view();
+        let _ = app.update(Message::DragReleased);
+        assert_eq!(app.folders.len(), 1);
+        assert_eq!(
+            app.folder_text_ids(&f_ath_id),
+            vec!["ath-2", "ath-1", "root-1"]
+        );
+
+        // 8. Créer un autre dossier et tester la fusion via la modale MergeFolders
+        let _ = app.update(Message::OpenCreateFolderModal);
+        let _ = app.update(Message::CreateFolderNameChanged("Secundum".to_string()));
+        let _ = app.update(Message::SubmitCreateFolder);
+        let f_sec_id = app
+            .folders
+            .iter()
+            .find(|f| f.name == "Secundum")
+            .unwrap()
+            .id
+            .clone();
+        let _ = app.update(Message::OpenMergeFoldersModal);
+        let _ = app.update(Message::ToggleMergeFolderSelection(f_ath_id.clone(), true));
+        let _ = app.update(Message::ToggleMergeFolderSelection(f_sec_id, true));
+        let _ = app.update(Message::MergeFoldersUseFirstNameToggled(false));
+        let _ = app.update(Message::MergeFoldersCustomNameChanged(
+            "Corpus Unum".to_string(),
+        ));
+        let _ = app.view();
+        let _ = app.update(Message::SubmitMergeFolders);
+        assert_eq!(app.folders.len(), 1);
+        assert_eq!(app.folders[0].name, "Corpus Unum");
+
+        // 9. Suppression sûre du dossier : les 3 textes doivent survivre à la racine
+        let _ = app.update(Message::OpenDeleteFolderConfirm(
+            f_ath_id.clone(),
+            "Corpus Unum".to_string(),
+            3,
+        ));
+        let _ = app.view();
+        let _ = app.update(Message::ConfirmDeleteFolder);
+        assert!(app.folders.is_empty());
+        assert_eq!(app.texts.len(), 3);
+        assert!(app.texts.iter().all(|t| t.folder_id.is_none()));
     }
 }

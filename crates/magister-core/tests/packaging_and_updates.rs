@@ -99,7 +99,7 @@ fn sqlite_migration_creates_backup_preserves_user_data_and_blocks_downgrades() {
     let backups_dir = tmp.path().join("backups");
 
     // Créer une base SQLite v0 déterministe (`user_version = 0`) avec schéma historique et données utilisateur
-    {
+    let initial_ver: u32 = {
         let raw_conn = Connection::open(&db_path).unwrap();
         raw_conn
             .execute_batch(
@@ -142,22 +142,23 @@ fn sqlite_migration_creates_backup_preserves_user_data_and_blocks_downgrades() {
                 [],
             )
             .unwrap();
-    }
+        ver as u32
+    };
 
-    // Ouvrir via SqliteStorage : doit créer un backup pré-migration dans `backups/` puis passer en v2
+    // Ouvrir via SqliteStorage : doit créer un backup pré-migration dans `backups/` puis passer en v3
     let migrated = SqliteStorage::open_with_backups(&db_path, Some(&backups_dir))
-        .expect("migrate legacy v0 database to v2");
+        .expect("migrate existing workspace database to latest schema");
     assert_eq!(migrated.schema_version().unwrap(), CURRENT_SCHEMA_VERSION);
 
     let backup_file = migrated
         .last_backup_path()
-        .expect("automatic backup must be created before migrating existing v0 DB");
+        .expect("automatic backup must be created before migrating existing DB");
     assert!(backup_file.exists());
     assert!(backup_file
         .file_name()
         .unwrap()
         .to_string_lossy()
-        .starts_with("database_v0_to_v2_"));
+        .starts_with(&format!("database_v{initial_ver}_to_v{CURRENT_SCHEMA_VERSION}_")));
 
     // Vérifier que le texte personnel de l'utilisateur et les textes existants sont 100 % intacts
     let private_doc = migrated
@@ -168,7 +169,54 @@ fn sqlite_migration_creates_backup_preserves_user_data_and_blocks_downgrades() {
     assert!(migrated.get_text("cicero-de-oratore-1").unwrap().is_some());
     drop(migrated);
 
-    // Ré-ouverture d'une base déjà en v2 : aucune nouvelle sauvegarde inutile ne doit être créée
+    // Vérifier explicitement la migration v2 -> v3 sur une base v2 artificielle
+    let tmp_v2 = TempDir::new().unwrap();
+    let v2_path = tmp_v2.path().join("legacy_v2.db");
+    let v2_backups = tmp_v2.path().join("backups");
+    {
+        let conn = Connection::open(&v2_path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE texts (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                author TEXT,
+                sourceLanguage TEXT NOT NULL,
+                targetLanguage TEXT,
+                hasInterlinear INTEGER DEFAULT 0,
+                wordCount INTEGER DEFAULT 0,
+                content TEXT NOT NULL
+            );
+            CREATE TABLE planner (key TEXT PRIMARY KEY, data TEXT NOT NULL);
+            CREATE TABLE leitner_progress (exercise_id TEXT PRIMARY KEY, box INTEGER NOT NULL);
+            CREATE TABLE seeded_items (item_id TEXT PRIMARY KEY, seeded_at INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE app_metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            INSERT INTO texts (id, title, author, sourceLanguage, targetLanguage, hasInterlinear, wordCount, content)
+              VALUES ('t1', 'Primus', 'A', 'lat', 'fra', 0, 1, '[{\"type\":\"paragraph\",\"tokens\":[{\"w\":\"Salve\"}]}]'),
+                     ('t2', 'Secundus', 'B', 'lat', 'fra', 0, 1, '[{\"type\":\"paragraph\",\"tokens\":[{\"w\":\"Vale\"}]}]');
+            PRAGMA user_version = 2;",
+        )
+        .unwrap();
+    }
+    let migrated_v3 = SqliteStorage::open_with_backups(&v2_path, Some(&v2_backups))
+        .expect("migrate v2 database to v3");
+    assert_eq!(migrated_v3.schema_version().unwrap(), 3);
+    assert!(migrated_v3
+        .last_backup_path()
+        .unwrap()
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .starts_with("database_v2_to_v3_"));
+    assert!(migrated_v3.list_folders().unwrap().is_empty());
+    let texts_v3 = migrated_v3.list_texts().unwrap();
+    assert_eq!(texts_v3.len(), 2);
+    assert_eq!(texts_v3[0].id, "t1");
+    assert_eq!(texts_v3[0].sort_order, 0);
+    assert_eq!(texts_v3[1].id, "t2");
+    assert_eq!(texts_v3[1].sort_order, 1);
+    drop(migrated_v3);
+
+    // Ré-ouverture d'une base déjà en v3 : aucune nouvelle sauvegarde inutile ne doit être créée
     let reopened = SqliteStorage::open_with_backups(&db_path, Some(&backups_dir)).unwrap();
     assert!(reopened.last_backup_path().is_none());
     drop(reopened);
