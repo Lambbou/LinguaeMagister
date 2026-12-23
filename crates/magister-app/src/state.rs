@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;
 
@@ -389,6 +390,8 @@ pub enum ActiveModal {
         json_detected_title: Option<String>,
         selected_zip_path: Option<PathBuf>,
         zip_preview: Vec<TextSummary>,
+        zip_folder_by_id: BTreeMap<String, String>,
+        zip_detected_folders: Vec<String>,
         overwrite_existing: bool,
         selected_image_paths: Vec<PathBuf>,
         api_key_override: String,

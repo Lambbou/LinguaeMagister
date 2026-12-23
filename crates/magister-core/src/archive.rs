@@ -9,7 +9,7 @@
 //! - Aperçu sans effet de bord (`inspect_text_archive`) et importation transactionnelle avec politique
 //!   de résolution des doublons (`ArchiveConflictPolicy::Overwrite` ou `SkipExisting`).
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
@@ -61,6 +61,10 @@ pub struct ArchiveExportReport {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArchiveInspection {
     pub summaries: Vec<TextSummary>,
+    /// Association `text_id -> nom du dossier` pour les textes rattachés à un dossier dans l'archive.
+    pub folder_by_id: BTreeMap<String, String>,
+    /// Liste triée et dédupliquée des noms de dossiers détectés dans l'archive.
+    pub detected_folders: Vec<String>,
 }
 
 /// Bilan détaillé d'une importation d'archive `.zip` dans un `StorageBackend`.
@@ -69,6 +73,8 @@ pub struct ArchiveImportReport {
     pub imported_new: usize,
     pub overwritten: usize,
     pub skipped_existing: usize,
+    pub created_folders: usize,
+    pub created_folder_names: Vec<String>,
     pub imported_ids: Vec<String>,
 }
 
@@ -179,12 +185,30 @@ pub fn export_documents_to_zip_bytes(docs: &[TextDocument]) -> Result<Vec<u8>> {
     write_zip_entries(&entries)
 }
 
-/// Inspecte une archive `.zip` sur disque et retourne les résumés des textes JSON valides qu'elle contient.
+/// Inspecte une archive `.zip` sur disque et retourne les résumés des textes JSON valides qu'elle contient
+/// ainsi que les dossiers détectés (`folder` / `folderName` / `dossier`).
 pub fn inspect_text_archive(zip_path: impl AsRef<Path>) -> Result<ArchiveInspection> {
     let zip_bytes = fs::read(zip_path.as_ref())?;
     let docs = parse_documents_from_zip_bytes(&zip_bytes)?;
     let summaries = docs.iter().map(TextDocument::summary).collect();
-    Ok(ArchiveInspection { summaries })
+    let mut folder_by_id = BTreeMap::new();
+    let mut folder_set = std::collections::BTreeSet::new();
+    for doc in &docs {
+        if let Some(name) = doc
+            .folder
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            folder_by_id.insert(doc.id.clone(), name.to_string());
+            folder_set.insert(name.to_string());
+        }
+    }
+    Ok(ArchiveInspection {
+        summaries,
+        folder_by_id,
+        detected_folders: folder_set.into_iter().collect(),
+    })
 }
 
 /// Importe dans `storage` tous les textes JSON valides contenus dans l'archive `.zip` située à `zip_path`.
@@ -198,43 +222,81 @@ pub fn import_texts_from_zip<S: StorageBackend + ?Sized>(
 }
 
 /// Importe dans `storage` tous les textes JSON valides contenus dans un tampon mémoire `.zip`.
+/// Résout automatiquement les dossiers spécifiés via `"folder"` (création si absent, réutilisation
+/// insensible à la casse si existant) et préserve l'ordre relatif des textes importés.
 pub fn import_texts_from_zip_bytes<S: StorageBackend + ?Sized>(
     storage: &S,
     zip_bytes: &[u8],
     policy: ArchiveConflictPolicy,
 ) -> Result<ArchiveImportReport> {
-    let docs = parse_documents_from_zip_bytes(zip_bytes)?;
+    let mut indexed_docs: Vec<(usize, TextDocument)> = parse_documents_from_zip_bytes(zip_bytes)?
+        .into_iter()
+        .enumerate()
+        .collect();
+    indexed_docs.sort_by_key(|(idx, doc)| (doc.sort_order.unwrap_or(i64::MAX), *idx));
+
+    let mut known_folders: HashSet<String> = storage
+        .list_folders()?
+        .into_iter()
+        .map(|f| f.name.trim().to_lowercase())
+        .collect();
 
     let mut imported_new = 0_usize;
     let mut overwritten = 0_usize;
     let mut skipped_existing = 0_usize;
+    let mut created_folder_names = Vec::new();
     let mut imported_ids = Vec::new();
 
-    for doc in docs {
+    for (_, mut doc) in indexed_docs {
         let already_exists = storage.get_text(&doc.id)?.is_some();
-        match (already_exists, policy) {
+        let should_write = match (already_exists, policy) {
             (true, ArchiveConflictPolicy::SkipExisting) => {
                 skipped_existing += 1;
+                false
             }
             (true, ArchiveConflictPolicy::Overwrite) => {
-                storage.save_text(&doc)?;
-                let _ = storage.mark_seeded_item(&doc.id);
                 overwritten += 1;
-                imported_ids.push(doc.id);
+                true
             }
             (false, _) => {
-                storage.save_text(&doc)?;
-                let _ = storage.mark_seeded_item(&doc.id);
                 imported_new += 1;
-                imported_ids.push(doc.id);
+                true
+            }
+        };
+
+        if !should_write {
+            continue;
+        }
+
+        // Laisser le moteur de stockage attribuer un `sort_order` sans collision avec l'existant,
+        // tout en conservant l'ordre relatif grâce au tri préalable ci-dessus.
+        doc.sort_order = None;
+
+        if let Some(folder_name) = doc
+            .folder
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+        {
+            let key = folder_name.to_lowercase();
+            if known_folders.insert(key) {
+                created_folder_names.push(folder_name);
             }
         }
+
+        let saved = storage.import_text_document(&doc)?;
+        let _ = storage.mark_seeded_item(&saved.id);
+        imported_ids.push(saved.id);
     }
 
+    let created_folders = created_folder_names.len();
     Ok(ArchiveImportReport {
         imported_new,
         overwritten,
         skipped_existing,
+        created_folders,
+        created_folder_names,
         imported_ids,
     })
 }
@@ -327,10 +389,29 @@ fn build_entry_filename(doc: &TextDocument, used_names: &mut HashSet<String>) ->
     let safe_id = sanitize_id(&doc.id);
     let slug = ascii_slug(&doc.title, 40);
 
-    let base = if slug.is_empty() || safe_id.to_ascii_lowercase().contains(&slug) {
+    let file_base = if slug.is_empty() || safe_id.to_ascii_lowercase().contains(&slug) {
         safe_id
     } else {
         format!("{slug}__{safe_id}")
+    };
+
+    let folder_prefix = doc
+        .folder
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|name| {
+            let f_slug = ascii_slug(name, 40);
+            if f_slug.is_empty() {
+                sanitize_id(name)
+            } else {
+                f_slug
+            }
+        });
+
+    let base = match folder_prefix {
+        Some(dir) => format!("{dir}/{file_base}"),
+        None => file_base,
     };
 
     let mut candidate = format!("{base}.json");

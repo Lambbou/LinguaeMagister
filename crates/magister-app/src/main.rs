@@ -4,7 +4,7 @@ mod state;
 mod theme;
 mod views;
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -147,6 +147,7 @@ pub enum Message {
 
     // Formulaire Exportare Textus (.zip)
     ToggleExportSelection(String, bool),
+    ToggleExportFolder(String, bool),
     SelectAllExportTexts,
     ClearExportSelection,
     SelectOnlyCurrentExportText,
@@ -465,6 +466,8 @@ impl MagisterApp {
             json_detected_title: None,
             selected_zip_path: None,
             zip_preview: Vec::new(),
+            zip_folder_by_id: BTreeMap::new(),
+            zip_detected_folders: Vec::new(),
             overwrite_existing: true,
             selected_image_paths: Vec::new(),
             api_key_override: self.session_api_key.clone().unwrap_or_default(),
@@ -1042,6 +1045,8 @@ impl MagisterApp {
                 if let ActiveModal::Import {
                     selected_zip_path,
                     zip_preview,
+                    zip_folder_by_id,
+                    zip_detected_folders,
                     error,
                     ..
                 } = &mut self.modal
@@ -1051,11 +1056,15 @@ impl MagisterApp {
                             Ok(inspection) => {
                                 *selected_zip_path = Some(p);
                                 *zip_preview = inspection.summaries;
+                                *zip_folder_by_id = inspection.folder_by_id;
+                                *zip_detected_folders = inspection.detected_folders;
                                 *error = None;
                             }
                             Err(e) => {
                                 *selected_zip_path = Some(p);
                                 zip_preview.clear();
+                                zip_folder_by_id.clear();
+                                zip_detected_folders.clear();
                                 *error = Some(e.to_string());
                             }
                         }
@@ -1261,13 +1270,29 @@ impl MagisterApp {
                         match import_texts_from_zip(&*self.storage, &path, policy) {
                             Ok(report) => {
                                 let first_id = report.imported_ids.first().cloned();
+                                let folder_suffix = if report.created_folders > 0 {
+                                    format!(", {} nova scrinia", report.created_folders)
+                                } else {
+                                    String::new()
+                                };
                                 self.modal = ActiveModal::None;
                                 self.status_error = None;
                                 self.status_notice = Some(format!(
-                                    "✓ Archivum importatum : {} novi, {} renovati, {} praeteriti.",
+                                    "✓ Archivum importatum : {} novi, {} renovati, {} praeteriti{folder_suffix}.",
                                     report.imported_new, report.overwritten, report.skipped_existing
                                 ));
                                 self.reload_library_selecting(first_id.as_deref());
+                                // Déplier automatiquement les dossiers recevant les textes importés
+                                for imported_id in &report.imported_ids {
+                                    if let Some(fid) = self
+                                        .texts
+                                        .iter()
+                                        .find(|t| &t.id == imported_id)
+                                        .and_then(|t| t.folder_id.clone())
+                                    {
+                                        self.expanded_folders.insert(fid);
+                                    }
+                                }
                             }
                             Err(e) => {
                                 if let ActiveModal::Import { error, .. } = &mut self.modal {
@@ -1371,6 +1396,26 @@ impl MagisterApp {
                         *error = None;
                     } else {
                         selected_ids.retain(|x| x != &id);
+                    }
+                }
+                Task::none()
+            }
+            Message::ToggleExportFolder(folder_id, checked) => {
+                let folder_ids = self.folder_text_ids(&folder_id);
+                if let ActiveModal::Export {
+                    selected_ids,
+                    error,
+                } = &mut self.modal
+                {
+                    if checked {
+                        for tid in folder_ids {
+                            if !selected_ids.contains(&tid) {
+                                selected_ids.push(tid);
+                            }
+                        }
+                        *error = None;
+                    } else {
+                        selected_ids.retain(|x| !folder_ids.contains(x));
                     }
                 }
                 Task::none()
@@ -2798,6 +2843,25 @@ mod tests {
         assert_eq!(app.folders.len(), 1);
         assert_eq!(app.folders[0].name, "Corpus Unum");
 
+        // 8bis. Tester l'export groupé par dossier et la réimportation ZIP avec dossiers
+        let _ = app.update(Message::OpenExportModal);
+        let _ = app.update(Message::ClearExportSelection);
+        let _ = app.update(Message::ToggleExportFolder(f_ath_id.clone(), true));
+        let _ = app.view();
+        if let ActiveModal::Export { selected_ids, .. } = &app.modal {
+            assert_eq!(selected_ids.len(), 3);
+        } else {
+            panic!("Expected Export modal");
+        }
+        let zip_folders_path = tmp.path().join("folders_export.zip");
+        export_texts_to_zip(
+            &*app.storage,
+            &["ath-2".to_string(), "ath-1".to_string(), "root-1".to_string()],
+            &zip_folders_path,
+        )
+        .unwrap();
+        let _ = app.update(Message::CloseModal);
+
         // 9. Suppression sûre du dossier : les 3 textes doivent survivre à la racine
         let _ = app.update(Message::OpenDeleteFolderConfirm(
             f_ath_id.clone(),
@@ -2809,5 +2873,14 @@ mod tests {
         assert!(app.folders.is_empty());
         assert_eq!(app.texts.len(), 3);
         assert!(app.texts.iter().all(|t| t.folder_id.is_none()));
+
+        // 10. Réimporter l'archive ZIP : recrée "Corpus Unum" et y range les 3 textes automatiquement
+        let _ = app.update(Message::OpenArchiveImportModal);
+        let _ = app.update(Message::ImportZipFilePicked(Some(zip_folders_path)));
+        let _ = app.view();
+        let _ = app.update(Message::SubmitImport);
+        assert_eq!(app.folders.len(), 1);
+        assert_eq!(app.folders[0].name, "Corpus Unum");
+        assert!(app.expanded_folders.contains(&app.folders[0].id));
     }
 }

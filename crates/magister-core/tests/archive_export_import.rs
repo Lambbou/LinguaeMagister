@@ -90,7 +90,11 @@ fn partial_and_full_export_roundtrip_preserves_glosses_and_polytonic_greek() {
         .get_text("870d7ffe-84fa-4129-bcb8-66bf8d5e61a6")
         .unwrap()
         .unwrap();
-    assert_eq!(orig_greek, imp_greek);
+    let mut orig_greek_cmp = orig_greek;
+    let mut imp_greek_cmp = imp_greek;
+    orig_greek_cmp.sort_order = None;
+    imp_greek_cmp.sort_order = None;
+    assert_eq!(orig_greek_cmp, imp_greek_cmp);
 
     // 4. Export complet de tous les textes et réimport avec politique SkipExisting puis Overwrite
     let full_zip = out_dir.path().join("tota_bibliotheca.zip");
@@ -252,5 +256,106 @@ with zipfile.ZipFile(ext_path, 'w') as zf:
         assert_eq!(horace.title, "Carpe Diem (I, 11)");
         assert_eq!(horace.word_count, 2);
     }
+}
+
+#[test]
+fn archive_export_and_import_preserve_folders_relative_order_and_conflict_policies() {
+    let src_tmp = TempDir::new().unwrap();
+    let src = DualStorage::open(src_tmp.path().join("src.db"), src_tmp.path().join("data")).unwrap();
+
+    let f_ath = src.create_folder("Athenaze").unwrap();
+    let f_log = src.create_folder("Logos").unwrap();
+
+    let mut d1 = create_document_from_raw("Caput I", "Balme", "grc", "fra", "Ὁ Δικαιόπολις.").unwrap();
+    d1.id = "ath-1".to_string();
+    let mut d2 = create_document_from_raw("Caput II", "Balme", "grc", "fra", "Χαῖρε.").unwrap();
+    d2.id = "ath-2".to_string();
+    let mut d3 = create_document_from_raw("Logos I", "Anon", "grc", "fra", "Λόγος.").unwrap();
+    d3.id = "log-1".to_string();
+    let mut d_root = create_document_from_raw("Liber Solus", "Anon", "lat", "fra", "Salve.").unwrap();
+    d_root.id = "root-1".to_string();
+
+    for d in [&d1, &d2, &d3, &d_root] {
+        src.save_text(d).unwrap();
+    }
+    // Mettre ath-2 AVANT ath-1 dans Athenaze pour vérifier la conservation de l'ordre relatif
+    src.move_text_to_folder("ath-2", Some(&f_ath.id), Some(0)).unwrap();
+    src.move_text_to_folder("ath-1", Some(&f_ath.id), Some(1)).unwrap();
+    src.move_text_to_folder("log-1", Some(&f_log.id), Some(0)).unwrap();
+
+    let out_dir = TempDir::new().unwrap();
+    let zip_path = out_dir.path().join("corpus_avec_dossiers.zip");
+    let exp = export_all_texts_to_zip(&src, &zip_path).unwrap();
+    assert_eq!(exp.exported_count, 4);
+
+    // 1. Inspection préalable : vérifie `detected_folders` et `folder_by_id`
+    let inspection = inspect_text_archive(&zip_path).unwrap();
+    assert_eq!(inspection.detected_folders, vec!["Athenaze", "Logos"]);
+    assert_eq!(
+        inspection.folder_by_id.get("ath-1").map(String::as_str),
+        Some("Athenaze")
+    );
+    assert_eq!(
+        inspection.folder_by_id.get("log-1").map(String::as_str),
+        Some("Logos")
+    );
+    assert!(!inspection.folder_by_id.contains_key("root-1"));
+
+    // 2. Import dans une base où "athenaze" (casse différente) existe déjà
+    let dst_tmp = TempDir::new().unwrap();
+    let dst = DualStorage::open(dst_tmp.path().join("dst.db"), dst_tmp.path().join("data")).unwrap();
+    let existing_ath = dst.create_folder("athenaze").unwrap();
+
+    // Insérer ath-1 déjà présent à la racine pour tester SkipExisting vs Overwrite
+    dst.save_text(&d1).unwrap();
+
+    let rep_skip =
+        import_texts_from_zip(&dst, &zip_path, ArchiveConflictPolicy::SkipExisting).unwrap();
+    assert_eq!(rep_skip.imported_new, 3);
+    assert_eq!(rep_skip.skipped_existing, 1);
+    assert_eq!(rep_skip.created_folders, 1);
+    assert_eq!(rep_skip.created_folder_names, vec!["Logos"]);
+    // ath-1 a été ignoré : reste à la racine
+    assert!(dst.get_text("ath-1").unwrap().unwrap().folder_id.is_none());
+    // ath-2 a réutilisé le dossier "athenaze" existant (pas de doublon)
+    assert_eq!(
+        dst.get_text("ath-2").unwrap().unwrap().folder_id.as_deref(),
+        Some(existing_ath.id.as_str())
+    );
+    assert_eq!(dst.list_folders().unwrap().len(), 2);
+
+    // 3. Overwrite : ath-1 est déplacé dans "athenaze"
+    let rep_ow =
+        import_texts_from_zip(&dst, &zip_path, ArchiveConflictPolicy::Overwrite).unwrap();
+    assert_eq!(rep_ow.overwritten, 4);
+    assert_eq!(rep_ow.created_folders, 0);
+    assert_eq!(
+        dst.get_text("ath-1").unwrap().unwrap().folder_id.as_deref(),
+        Some(existing_ath.id.as_str())
+    );
+
+    // 4. Import vierge : recrée les 2 dossiers et préserve l'ordre [ath-2, ath-1]
+    let fresh_tmp = TempDir::new().unwrap();
+    let fresh =
+        DualStorage::open(fresh_tmp.path().join("fresh.db"), fresh_tmp.path().join("data"))
+            .unwrap();
+    let rep_fresh =
+        import_texts_from_zip(&fresh, &zip_path, ArchiveConflictPolicy::Overwrite).unwrap();
+    assert_eq!(rep_fresh.imported_new, 4);
+    assert_eq!(rep_fresh.created_folders, 2);
+    let fresh_ath = fresh
+        .list_folders()
+        .unwrap()
+        .into_iter()
+        .find(|f| f.name == "Athenaze")
+        .unwrap();
+    let ath_order: Vec<String> = fresh
+        .list_texts()
+        .unwrap()
+        .into_iter()
+        .filter(|t| t.folder_id.as_deref() == Some(fresh_ath.id.as_str()))
+        .map(|t| t.id)
+        .collect();
+    assert_eq!(ath_order, vec!["ath-2", "ath-1"]);
 }
 
