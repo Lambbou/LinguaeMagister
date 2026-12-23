@@ -11,7 +11,7 @@
 ; ============================================================================
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.3.1"
+  #define MyAppVersion "0.3.5"
 #endif
 
 #define MyAppName "Linguae Magister"
