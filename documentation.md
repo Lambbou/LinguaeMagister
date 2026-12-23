@@ -115,9 +115,10 @@ Afin qu'un installateur ou une mise à jour ne puisse jamais écraser les donné
 
 ### 3.3 Persistance Hybride, Migrations SQLite & Sauvegardes (`storage/`)
 `DualStorage` implémente le trait `StorageBackend` (`Send + Sync`) :
-1. **Schéma SQLite versionné (`CURRENT_SCHEMA_VERSION = 2`)** via `PRAGMA user_version` :
+1. **Schéma SQLite versionné (`CURRENT_SCHEMA_VERSION = 3`)** via `PRAGMA user_version` :
    - **Version 1** : tables `texts`, `planner`, `leitner_progress`.
    - **Version 2** : tables `seeded_items (item_id PRIMARY KEY, seeded_at)` et `app_metadata (key PRIMARY KEY, value)` + index `idx_texts_source_lang`.
+   - **Version 3** : table `folders (id, name, sortOrder)` (*Scrinia*), colonnes `texts.folderId` et `texts.sortOrder` + index `idx_texts_folder_order` et `idx_folders_order`.
 2. **Sauvegarde automatique pré-migration** : lorsqu'une base existante d'une version antérieure (`user_version < CURRENT_SCHEMA_VERSION`) est ouverte, `SqliteStorage` copie d'abord le fichier vers `backups/database_v{old}_to_v{new}_{timestamp}.db` (en conservant automatiquement les 5 dernières sauvegardes) avant d'exécuter les migrations dans des transactions atomiques.
 3. **Protection anti-rétrogradation** : si `user_version > CURRENT_SCHEMA_VERSION`, `SqliteStorage` lève `MagisterError::DatabaseNewerThanApp` sans modifier un seul octet du fichier.
 4. **Corpus officiel embarqué & idempotent (`EMBEDDED_CORPUS` + `seeded_items`)** : les 3 textes de référence (*Cicéron*, *Ennius*, *Ἡ κόρη καὶ ἡ κίσσα*) sont compilés dans le binaire. Au premier lancement sur un poste vierge, ils sont insérés et marqués dans `seeded_items`. Si l'utilisateur supprime ensuite l'un de ces textes, une mise à jour ultérieure ne le réinsérera jamais, tandis que tout *nouveau* texte officiel ajouté dans une future version sera importé automatiquement.
@@ -190,7 +191,7 @@ Toutes les entrées/sorties bloquantes ou réseau (dialogues natifs `rfd::AsyncF
 
 ## 6. Format des Données JSON
 
-Exemple de fichier texte JSON compatible avec *Importare Textum* :
+Exemple de fichier texte JSON compatible avec *Importare Textum* (le champ `folder` est optionnel ; ses alias `folderName` et `dossier` sont également acceptés) :
 
 ```json
 {
@@ -200,6 +201,7 @@ Exemple de fichier texte JSON compatible avec *Importare Textum* :
   "sourceLanguage": "grc",
   "targetLanguage": "lat",
   "hasInterlinear": true,
+  "folder": "Fabulae Graecae",
   "wordCount": 2,
   "content": [
     {
@@ -212,6 +214,10 @@ Exemple de fichier texte JSON compatible avec *Importare Textum* :
   ]
 }
 ```
+
+Lors de l'importation d'un JSON contenant `"folder"` (ou via le scan automatique de `data/texts`), `StorageBackend::import_text_document` :
+- **réutilise** automatiquement le dossier existant si un dossier du même nom existe déjà (comparaison insensible à la casse Unicode après suppression des espaces superflus),
+- **crée** automatiquement un nouveau dossier portant ce nom sinon.
 
 ---
 

@@ -308,28 +308,120 @@ pub fn btn_nav_tab(p: Palette, is_active: bool) -> impl Fn(&Theme, button::Statu
     }
 }
 
-pub fn btn_sidebar_item(
+/// Style de carte de texte dans l'`Index Textuum` (compatible drag-and-drop).
+pub fn sidebar_text_card_style(
     p: Palette,
     is_selected: bool,
-) -> impl Fn(&Theme, button::Status) -> button::Style {
-    move |_, status| {
-        let bg = if is_selected {
-            p.accent_light
-        } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
+    is_dragging_source: bool,
+) -> impl Fn(&Theme) -> container::Style {
+    move |_| {
+        let bg = if is_dragging_source {
             p.bg_hover
+        } else if is_selected {
+            p.accent_light
         } else {
             p.bg_card
         };
-        button::Style {
+        let border_color = if is_dragging_source {
+            p.text_muted
+        } else if is_selected {
+            p.accent
+        } else {
+            p.border
+        };
+        container::Style {
             background: Some(Background::Color(bg)),
-            text_color: p.text_main,
+            text_color: Some(if is_dragging_source {
+                p.text_muted
+            } else {
+                p.text_main
+            }),
             border: Border {
-                color: if is_selected { p.accent } else { p.border },
+                color: border_color,
                 width: if is_selected { 1.5 } else { 1.0 },
                 radius: 8.0.into(),
             },
             shadow: Shadow::default(),
         }
+    }
+}
+
+/// Style de l'en-tête de dossier (`Scrinium`) avec retours visuels de dépôt et de fusion.
+pub fn folder_header_style(
+    p: Palette,
+    is_expanded: bool,
+    is_drop_into: bool,
+    is_merge_target: bool,
+    is_dragging_source: bool,
+) -> impl Fn(&Theme) -> container::Style {
+    move |_| {
+        let (bg, border_col, border_width) = if is_merge_target {
+            (p.success_bg, p.success, 2.0)
+        } else if is_drop_into {
+            (p.accent_light, p.accent, 2.0)
+        } else if is_dragging_source {
+            (p.bg_hover, p.text_muted, 1.0)
+        } else if is_expanded {
+            (p.accent_light, p.border, 1.0)
+        } else {
+            (p.bg_card, p.border, 1.0)
+        };
+        container::Style {
+            background: Some(Background::Color(bg)),
+            text_color: Some(if is_dragging_source {
+                p.text_muted
+            } else {
+                p.text_main
+            }),
+            border: Border {
+                color: border_col,
+                width: border_width,
+                radius: 8.0.into(),
+            },
+            shadow: Shadow::default(),
+        }
+    }
+}
+
+/// Filet vertical subtil guidant les textes indentés à l'intérieur d'un dossier ouvert.
+pub fn folder_children_guide_style(p: Palette) -> impl Fn(&Theme) -> container::Style {
+    move |_| container::Style {
+        background: Some(Background::Color(p.border)),
+        ..container::Style::default()
+    }
+}
+
+/// Ligne d'insertion horizontale (3 px quand active, transparente sinon, sans saut de mise en page).
+pub fn drop_indicator_line_style(p: Palette, active: bool) -> impl Fn(&Theme) -> container::Style {
+    move |_| container::Style {
+        background: Some(Background::Color(if active {
+            p.accent
+        } else {
+            Color::TRANSPARENT
+        })),
+        border: Border {
+            radius: 2.0.into(),
+            ..Border::default()
+        },
+        ..container::Style::default()
+    }
+}
+
+/// Zone de dépôt affichée à l'intérieur d'un dossier vide.
+pub fn empty_folder_drop_style(p: Palette, active: bool) -> impl Fn(&Theme) -> container::Style {
+    move |_| container::Style {
+        background: Some(Background::Color(if active {
+            p.accent_light
+        } else {
+            p.bg_main
+        })),
+        text_color: Some(if active { p.accent } else { p.text_muted }),
+        border: Border {
+            color: if active { p.accent } else { p.border },
+            width: if active { 1.5 } else { 1.0 },
+            radius: 6.0.into(),
+        },
+        ..container::Style::default()
     }
 }
 

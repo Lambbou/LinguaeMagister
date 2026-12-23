@@ -1,3 +1,5 @@
+use std::collections::{HashMap, HashSet};
+
 use serde::de::{self, Deserializer};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -88,6 +90,33 @@ where
     }
 }
 
+/// Dossier de classement (`Scrinium`) regroupant des textes dans l'`Index Textuum`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TextFolder {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub sort_order: i64,
+}
+
+/// Identifiant polymorphe d'une entrée au plus haut niveau de la bibliothèque.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum LibraryEntryId {
+    Folder(String),
+    Text(String),
+}
+
+/// Entrée ordonnée de plus haut niveau prête pour l'affichage arborescent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TopLevelEntry<'a> {
+    Folder {
+        folder: &'a TextFolder,
+        texts: Vec<&'a TextSummary>,
+    },
+    Text(&'a TextSummary),
+}
+
 /// Résumé léger d'un texte pour l'affichage dans l'`Index Textuum` (sans charger tout le corps).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -99,6 +128,10 @@ pub struct TextSummary {
     pub target_language: String,
     pub has_interlinear: bool,
     pub word_count: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder_id: Option<String>,
+    #[serde(default)]
+    pub sort_order: i64,
 }
 
 /// Document complet stocké dans la bibliothèque Linguae Magister.
@@ -119,6 +152,17 @@ pub struct TextDocument {
     pub has_interlinear: bool,
     #[serde(default)]
     pub word_count: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder_id: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        alias = "folderName",
+        alias = "dossier"
+    )]
+    pub folder: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sort_order: Option<i64>,
     #[serde(deserialize_with = "deserialize_paragraphs_flexible")]
     pub content: Vec<Paragraph>,
 }
@@ -158,6 +202,17 @@ impl TextDocument {
         if any_gloss {
             self.has_interlinear = true;
         }
+
+        self.folder_id = self
+            .folder_id
+            .take()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        self.folder = self
+            .folder
+            .take()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
     }
 
     /// Extrait les métadonnées légères (`TextSummary`) de ce document.
@@ -170,8 +225,59 @@ impl TextDocument {
             target_language: self.target_language.clone(),
             has_interlinear: self.has_interlinear,
             word_count: self.word_count,
+            folder_id: self.folder_id.clone(),
+            sort_order: self.sort_order.unwrap_or(0),
         }
     }
+}
+
+/// Construit l'arborescence ordonnée de plus haut niveau à partir des dossiers et résumés de textes.
+/// Les textes dont `folder_id` pointe vers un dossier inexistant sont replacés à la racine.
+pub fn build_library_tree<'a>(
+    folders: &'a [TextFolder],
+    texts: &'a [TextSummary],
+) -> Vec<TopLevelEntry<'a>> {
+    let valid_folder_ids: HashSet<&str> = folders.iter().map(|f| f.id.as_str()).collect();
+    let mut grouped: HashMap<&str, Vec<&'a TextSummary>> = HashMap::new();
+    let mut root_texts: Vec<&'a TextSummary> = Vec::new();
+
+    for t in texts {
+        if let Some(fid) = t.folder_id.as_deref() {
+            if valid_folder_ids.contains(fid) {
+                grouped.entry(fid).or_default().push(t);
+                continue;
+            }
+        }
+        root_texts.push(t);
+    }
+
+    for items in grouped.values_mut() {
+        items.sort_by(|a, b| (a.sort_order, a.id.as_str()).cmp(&(b.sort_order, b.id.as_str())));
+    }
+
+    let mut entries: Vec<(i64, u8, &str, TopLevelEntry<'a>)> =
+        Vec::with_capacity(folders.len() + root_texts.len());
+
+    for folder in folders {
+        let mut children = grouped.remove(folder.id.as_str()).unwrap_or_default();
+        children.sort_by(|a, b| (a.sort_order, a.id.as_str()).cmp(&(b.sort_order, b.id.as_str())));
+        entries.push((
+            folder.sort_order,
+            0,
+            folder.id.as_str(),
+            TopLevelEntry::Folder {
+                folder,
+                texts: children,
+            },
+        ));
+    }
+
+    for t in root_texts {
+        entries.push((t.sort_order, 1, t.id.as_str(), TopLevelEntry::Text(t)));
+    }
+
+    entries.sort_by(|a, b| (a.0, a.1, a.2).cmp(&(b.0, b.1, b.2)));
+    entries.into_iter().map(|(_, _, _, e)| e).collect()
 }
 
 /// Identifiant des 7 jours de la semaine dans l'`Ordo Hebdomadalis`.

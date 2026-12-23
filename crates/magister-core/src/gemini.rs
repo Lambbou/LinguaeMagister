@@ -714,6 +714,9 @@ impl GeminiClient {
             target_language: req.target_language.clone(),
             has_interlinear: generated.has_interlinear.unwrap_or(req.with_interlinear),
             word_count: 0,
+            folder_id: None,
+            folder: None,
+            sort_order: None,
             content: generated.content,
         };
 

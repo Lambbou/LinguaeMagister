@@ -65,6 +65,9 @@ pub fn create_document_from_raw(
         target_language: target_language.into(),
         has_interlinear: false,
         word_count: 0,
+        folder_id: None,
+        folder: None,
+        sort_order: None,
         content,
     };
     doc.normalize(None);
@@ -145,8 +148,25 @@ pub fn merge_documents(
         target_language: first.target_language.clone(),
         has_interlinear,
         word_count: 0,
+        folder_id: None,
+        folder: None,
+        sort_order: None,
         content: merged_paragraphs,
     };
     merged.normalize(None);
     Ok(merged)
+}
+
+/// Calcule le nouvel index d'insertion lors du déplacement d'un élément déjà présent dans une liste.
+/// Retourne `None` si le dépôt ne change pas l'ordre (`target_slot == old_index` ou `old_index + 1`).
+pub fn adjusted_insert_index(old_index: usize, target_slot: usize, len: usize) -> Option<usize> {
+    if len == 0 || target_slot == old_index || target_slot == old_index + 1 {
+        return None;
+    }
+    let adjusted = if old_index < target_slot {
+        target_slot.saturating_sub(1)
+    } else {
+        target_slot
+    };
+    Some(adjusted.min(len.saturating_sub(1)))
 }

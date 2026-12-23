@@ -7,9 +7,9 @@ use iced::widget::{
 use iced::{Alignment, Background, Element, Length};
 
 use magister_core::languages::get_language_label;
-use magister_core::{AppStorageLayout, TextSummary, UpdateInfo, APP_VERSION};
+use magister_core::{AppStorageLayout, TextFolder, TextSummary, UpdateInfo, APP_VERSION};
 
-use crate::state::{ActiveModal, ImportMode, LanguageChoice};
+use crate::state::{ActiveModal, FolderChoice, ImportMode, LanguageChoice};
 use crate::theme::{
     badge_style, btn_danger, btn_primary, btn_secondary, card_style, input_style, Palette,
     SANS_REGULAR, SANS_SEMIBOLD, SERIF_BOLD,
@@ -18,6 +18,7 @@ use crate::Message;
 
 pub struct ModalViewProps<'a> {
     pub modal: &'a ActiveModal,
+    pub folders: &'a [TextFolder],
     pub texts: &'a [TextSummary],
     pub selected_text_id: Option<&'a str>,
     pub raw_import_editor: &'a text_editor::Content,
@@ -41,7 +42,10 @@ pub fn view_active_modal<'a>(props: ModalViewProps<'a>) -> Option<Element<'a, Me
             author,
             source_lang,
             target_lang,
+            folder_choice,
             selected_json_path,
+            json_detected_folder,
+            json_detected_title,
             selected_zip_path,
             zip_preview,
             overwrite_existing,
@@ -54,7 +58,11 @@ pub fn view_active_modal<'a>(props: ModalViewProps<'a>) -> Option<Element<'a, Me
             author,
             *source_lang,
             *target_lang,
+            folder_choice,
+            props.folders,
             selected_json_path.as_deref(),
+            json_detected_folder.as_deref(),
+            json_detected_title.as_deref(),
             selected_zip_path.as_deref(),
             zip_preview,
             *overwrite_existing,
@@ -96,9 +104,44 @@ pub fn view_active_modal<'a>(props: ModalViewProps<'a>) -> Option<Element<'a, Me
             props.is_busy,
             p,
         ),
-        ActiveModal::EditMeta { title, author, .. } => {
-            view_edit_modal(title, author, props.is_busy, p)
+        ActiveModal::EditMeta {
+            title,
+            author,
+            folder_choice,
+            ..
+        } => view_edit_modal(title, author, folder_choice, props.folders, props.is_busy, p),
+        ActiveModal::CreateFolder {
+            name,
+            selected_text_ids,
+            error,
+        } => view_create_folder_modal(
+            name,
+            props.texts,
+            selected_text_ids,
+            error.as_deref(),
+            props.is_busy,
+            p,
+        ),
+        ActiveModal::EditFolder { name, error, .. } => {
+            view_edit_folder_modal(name, error.as_deref(), props.is_busy, p)
         }
+        ActiveModal::ConfirmDeleteFolder {
+            name, text_count, ..
+        } => view_delete_folder_modal(name, *text_count, props.is_busy, p),
+        ActiveModal::MergeFolders {
+            selected_folder_ids,
+            use_first_name,
+            custom_name,
+            error,
+        } => view_merge_folders_modal(
+            props.folders,
+            selected_folder_ids,
+            *use_first_name,
+            custom_name,
+            error.as_deref(),
+            props.is_busy,
+            p,
+        ),
         ActiveModal::Merge {
             selected_ids,
             use_first_meta,
@@ -154,7 +197,11 @@ fn view_import_modal<'a>(
     author: &'a str,
     source_lang: LanguageChoice,
     target_lang: LanguageChoice,
+    folder_choice: &'a FolderChoice,
+    folders: &'a [TextFolder],
     selected_json_path: Option<&'a Path>,
+    json_detected_folder: Option<&'a str>,
+    json_detected_title: Option<&'a str>,
     selected_zip_path: Option<&'a Path>,
     zip_preview: &'a [TextSummary],
     overwrite_existing: bool,
@@ -168,6 +215,7 @@ fn view_import_modal<'a>(
     is_busy: bool,
     p: Palette,
 ) -> Element<'a, Message> {
+    let folder_choices = FolderChoice::list(folders);
     let modal_title = match mode {
         ImportMode::PhotoOcr => "Importare Textum ex Imaginibus",
         ImportMode::ZipArchive => "Importare Archivum Textuum (.zip)",
@@ -278,12 +326,25 @@ fn view_import_modal<'a>(
                     ]
                     .spacing(12),
                 )
+                .push(
+                    column![
+                        field_label("SCRINIUM (AD ARBITRIUM)", p),
+                        pick_list(
+                            folder_choices,
+                            Some(folder_choice.clone()),
+                            Message::ImportFolderChoiceChanged,
+                        )
+                        .width(Length::Fill)
+                        .padding(8),
+                    ]
+                    .spacing(4),
+                )
                 .push(field_label("CONTENTA TEXTUS", p))
                 .push(
                     text_editor(raw_editor)
                         .placeholder("Scribe vel crusta textum hic...")
                         .on_action(Message::ImportRawEditorAction)
-                        .height(Length::Fixed(150.0)),
+                        .height(Length::Fixed(130.0)),
                 );
         }
         ImportMode::JsonFile => {
@@ -291,34 +352,81 @@ fn view_import_modal<'a>(
                 .map(|path| format!("Fasciculus delectus : {}", path.display()))
                 .unwrap_or_else(|| "Nullus fasciculus adhuc delectus est.".to_string());
 
-            body = body
-                .push(vertical_space().height(6))
-                .push(
+            let mut json_col = column![
+                button(
+                    text("Fasciculum JSON elige...")
+                        .font(SANS_SEMIBOLD)
+                        .size(14)
+                        .shaping(text::Shaping::Advanced)
+                )
+                .on_press_maybe((!is_busy).then_some(Message::PickImportJsonFile))
+                .style(btn_secondary(p))
+                .padding([10, 18]),
+                text(file_desc)
+                    .font(SANS_REGULAR)
+                    .size(12)
+                    .color(p.text_muted)
+                    .shaping(text::Shaping::Advanced),
+            ]
+            .spacing(10)
+            .align_x(Alignment::Center);
+
+            if let Some(jtitle) = json_detected_title {
+                json_col = json_col.push(
+                    text(format!("Textus detectus : « {jtitle} »"))
+                        .font(SANS_SEMIBOLD)
+                        .size(12)
+                        .color(p.text_main)
+                        .shaping(text::Shaping::Advanced),
+                );
+            }
+
+            if let Some(jfolder) = json_detected_folder {
+                let exists = folders
+                    .iter()
+                    .any(|f| f.name.trim().to_lowercase() == jfolder.trim().to_lowercase());
+                let status_txt = if exists {
+                    format!("Scrinium detectum : « {jfolder} » (iam exstat — textus addetur)")
+                } else {
+                    format!("Scrinium detectum : « {jfolder} » (novum scrinium creabitur)")
+                };
+                json_col = json_col.push(
                     container(
-                        column![
-                            button(
-                                text("Fasciculum JSON elige...")
-                                    .font(SANS_SEMIBOLD)
-                                    .size(14)
-                                    .shaping(text::Shaping::Advanced)
-                            )
-                            .on_press_maybe((!is_busy).then_some(Message::PickImportJsonFile))
-                            .style(btn_secondary(p))
-                            .padding([10, 18]),
-                            text(file_desc)
-                                .font(SANS_REGULAR)
-                                .size(12)
-                                .color(p.text_muted)
-                                .shaping(text::Shaping::Advanced),
-                        ]
-                        .spacing(10)
-                        .align_x(Alignment::Center),
+                        text(status_txt)
+                            .font(SANS_SEMIBOLD)
+                            .size(12)
+                            .color(p.accent)
+                            .shaping(text::Shaping::Advanced),
                     )
                     .width(Length::Fill)
-                    .padding(24)
+                    .padding([8, 12])
+                    .style(badge_style(p, true)),
+                );
+            }
+
+            body = body.push(vertical_space().height(6)).push(
+                container(json_col)
+                    .width(Length::Fill)
+                    .padding(20)
                     .center_x(Length::Fill)
                     .style(card_style(p, 8.0)),
+            );
+
+            if json_detected_folder.is_none() {
+                body = body.push(
+                    column![
+                        field_label("SCRINIUM (AD ARBITRIUM)", p),
+                        pick_list(
+                            folder_choices,
+                            Some(folder_choice.clone()),
+                            Message::ImportFolderChoiceChanged,
+                        )
+                        .width(Length::Fill)
+                        .padding(8),
+                    ]
+                    .spacing(4),
                 );
+            }
         }
         ImportMode::ZipArchive => {
             let file_desc = selected_zip_path
@@ -527,6 +635,19 @@ fn view_import_modal<'a>(
                         .width(Length::Fill),
                     ]
                     .spacing(12),
+                )
+                .push(
+                    column![
+                        field_label("SCRINIUM (AD ARBITRIUM)", p),
+                        pick_list(
+                            folder_choices,
+                            Some(folder_choice.clone()),
+                            Message::ImportFolderChoiceChanged,
+                        )
+                        .width(Length::Fill)
+                        .padding(8),
+                    ]
+                    .spacing(4),
                 )
                 .push(field_label("PRAECEPTA PECULIARIA (AD ARBITRIUM)", p))
                 .push(
@@ -864,10 +985,13 @@ fn view_generate_modal<'a>(
 fn view_edit_modal<'a>(
     title: &'a str,
     author: &'a str,
+    folder_choice: &'a FolderChoice,
+    folders: &'a [TextFolder],
     is_busy: bool,
     p: Palette,
 ) -> Element<'a, Message> {
     let header = modal_header("Emendare Textum", is_busy, p);
+    let folder_choices = FolderChoice::list(folders);
     let body = column![
         field_label("TITULUS", p),
         text_input("Titulus...", title)
@@ -879,6 +1003,14 @@ fn view_edit_modal<'a>(
             .on_input(Message::EditAuthorChanged)
             .padding(9)
             .style(input_style(p)),
+        field_label("SCRINIUM", p),
+        pick_list(
+            folder_choices,
+            Some(folder_choice.clone()),
+            Message::EditFolderChoiceChanged,
+        )
+        .width(Length::Fill)
+        .padding(8),
     ]
     .spacing(12);
 
@@ -892,6 +1024,309 @@ fn view_edit_modal<'a>(
         footer
     ])
     .width(Length::Fixed(480.0))
+    .style(card_style(p, 12.0))
+    .into()
+}
+
+fn view_create_folder_modal<'a>(
+    name: &'a str,
+    texts: &'a [TextSummary],
+    selected_text_ids: &'a [String],
+    error: Option<&'a str>,
+    is_busy: bool,
+    p: Palette,
+) -> Element<'a, Message> {
+    let header = modal_header("Novum Scrinium", is_busy, p);
+
+    let mut select_col = column![].spacing(7).width(Length::Fill);
+    if texts.is_empty() {
+        select_col = select_col.push(
+            text("Nulli textus praesto sunt.")
+                .font(SANS_REGULAR)
+                .size(12)
+                .color(p.text_muted),
+        );
+    } else {
+        for t in texts {
+            let checked = selected_text_ids.contains(&t.id);
+            let id_clone = t.id.clone();
+            select_col = select_col.push(
+                row![
+                    checkbox("", checked)
+                        .on_toggle(move |val| Message::ToggleCreateFolderText(id_clone.clone(), val))
+                        .size(16),
+                    text(format!("{} ({})", t.title, t.author))
+                        .font(SANS_REGULAR)
+                        .size(13)
+                        .shaping(text::Shaping::Advanced),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
+            );
+        }
+    }
+
+    let mut body = column![
+        field_label("NOMEN SCRINII", p),
+        text_input("Ex. Athenaze, De Oratore...", name)
+            .on_input(Message::CreateFolderNameChanged)
+            .padding(9)
+            .style(input_style(p)),
+        field_label("TEXTUS STATIM INCLUDENDI (AD ARBITRIUM)", p),
+        container(scrollable(select_col).height(Length::Fixed(180.0)))
+            .width(Length::Fill)
+            .padding(10)
+            .style(card_style(p, 8.0)),
+    ]
+    .spacing(11);
+
+    if let Some(err) = error {
+        body = body.push(
+            text(format!("⚠ {err}"))
+                .font(SANS_SEMIBOLD)
+                .size(12)
+                .color(p.danger)
+                .shaping(text::Shaping::Advanced),
+        );
+    }
+
+    let footer = modal_footer("Creare", Message::SubmitCreateFolder, !is_busy, p);
+
+    container(column![
+        header,
+        horizontal_rule(1),
+        container(body).padding(20),
+        horizontal_rule(1),
+        footer
+    ])
+    .width(Length::Fixed(520.0))
+    .style(card_style(p, 12.0))
+    .into()
+}
+
+fn view_edit_folder_modal<'a>(
+    name: &'a str,
+    error: Option<&'a str>,
+    is_busy: bool,
+    p: Palette,
+) -> Element<'a, Message> {
+    let header = modal_header("Emendare Scrinium", is_busy, p);
+    let mut body = column![
+        field_label("NOMEN SCRINII", p),
+        text_input("Nomen...", name)
+            .on_input(Message::EditFolderNameChanged)
+            .padding(9)
+            .style(input_style(p)),
+    ]
+    .spacing(12);
+
+    if let Some(err) = error {
+        body = body.push(
+            text(format!("⚠ {err}"))
+                .font(SANS_SEMIBOLD)
+                .size(12)
+                .color(p.danger)
+                .shaping(text::Shaping::Advanced),
+        );
+    }
+
+    let footer = modal_footer("Servare", Message::SubmitEditFolder, !is_busy, p);
+
+    container(column![
+        header,
+        horizontal_rule(1),
+        container(body).padding(20),
+        horizontal_rule(1),
+        footer
+    ])
+    .width(Length::Fixed(460.0))
+    .style(card_style(p, 12.0))
+    .into()
+}
+
+fn view_delete_folder_modal<'a>(
+    name: &'a str,
+    text_count: usize,
+    is_busy: bool,
+    p: Palette,
+) -> Element<'a, Message> {
+    let header = modal_header("Delere Scrinium", is_busy, p);
+    let detail = if text_count == 0 {
+        "Hoc scrinium vacuum est.".to_string()
+    } else {
+        format!(
+            "{text_count} textus intra hoc scrinium NON delebuntur : ad radicem indicis restituentur."
+        )
+    };
+    let body = column![
+        text("Visne vere hoc scrinium delere?")
+            .font(SERIF_BOLD)
+            .size(19)
+            .color(p.text_main)
+            .shaping(text::Shaping::Advanced),
+        text(format!("« {name} »"))
+            .font(SANS_SEMIBOLD)
+            .size(14)
+            .color(p.accent)
+            .shaping(text::Shaping::Advanced),
+        text(detail)
+            .font(SANS_REGULAR)
+            .size(12)
+            .color(p.text_muted)
+            .shaping(text::Shaping::Advanced),
+    ]
+    .spacing(8);
+
+    let footer = container(
+        row![
+            horizontal_space(),
+            button(text("Dimittere").font(SANS_SEMIBOLD).size(13))
+                .on_press_maybe((!is_busy).then_some(Message::CloseModal))
+                .style(btn_secondary(p))
+                .padding([8, 16]),
+            button(text("Delere").font(SANS_SEMIBOLD).size(13))
+                .on_press_maybe((!is_busy).then_some(Message::ConfirmDeleteFolder))
+                .style(btn_danger(p))
+                .padding([8, 16]),
+        ]
+        .spacing(10),
+    )
+    .padding([14, 20]);
+
+    container(column![
+        header,
+        horizontal_rule(1),
+        container(body).padding(22),
+        horizontal_rule(1),
+        footer
+    ])
+    .width(Length::Fixed(460.0))
+    .style(card_style(p, 12.0))
+    .into()
+}
+
+fn view_merge_folders_modal<'a>(
+    folders: &'a [TextFolder],
+    selected_folder_ids: &'a [String],
+    use_first_name: bool,
+    custom_name: &'a str,
+    error: Option<&'a str>,
+    is_busy: bool,
+    p: Palette,
+) -> Element<'a, Message> {
+    let header = modal_header("Fondere Scrinia", is_busy, p);
+
+    let mut select_col = column![].spacing(8).width(Length::Fill);
+    for f in folders {
+        let checked = selected_folder_ids.contains(&f.id);
+        let fid_clone = f.id.clone();
+        select_col = select_col.push(
+            row![
+                checkbox("", checked)
+                    .on_toggle(move |val| {
+                        Message::ToggleMergeFolderSelection(fid_clone.clone(), val)
+                    })
+                    .size(16),
+                text(&f.name)
+                    .font(SANS_REGULAR)
+                    .size(13)
+                    .shaping(text::Shaping::Advanced),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
+        );
+    }
+
+    let left_pane = column![
+        field_label("SCRINIA SELECTA", p),
+        scrollable(select_col).height(Length::Fixed(220.0)),
+    ]
+    .spacing(8)
+    .width(Length::FillPortion(5));
+
+    let mut order_col = column![].spacing(6).width(Length::Fill);
+    if selected_folder_ids.is_empty() {
+        order_col = order_col.push(
+            text("Elige duo vel plura scrinia ex indice sinistro...")
+                .font(SANS_REGULAR)
+                .size(12)
+                .color(p.text_muted),
+        );
+    } else {
+        for (idx, fid) in selected_folder_ids.iter().enumerate() {
+            let name = folders
+                .iter()
+                .find(|f| &f.id == fid)
+                .map(|f| f.name.as_str())
+                .unwrap_or(fid);
+            order_col = order_col.push(
+                row![
+                    text(format!("{}. {}", idx + 1, name))
+                        .font(SANS_SEMIBOLD)
+                        .size(12)
+                        .shaping(text::Shaping::Advanced),
+                    horizontal_space(),
+                    button(text("↑").size(12).shaping(text::Shaping::Advanced))
+                        .on_press_maybe((idx > 0).then_some(Message::MoveMergeFolderUp(idx)))
+                        .style(btn_secondary(p))
+                        .padding([2, 7]),
+                    button(text("↓").size(12).shaping(text::Shaping::Advanced))
+                        .on_press_maybe(
+                            (idx + 1 < selected_folder_ids.len())
+                                .then_some(Message::MoveMergeFolderDown(idx))
+                        )
+                        .style(btn_secondary(p))
+                        .padding([2, 7]),
+                ]
+                .spacing(4)
+                .align_y(Alignment::Center),
+            );
+        }
+    }
+
+    let mut right_pane = column![
+        field_label("ORDO FUSIONIS", p),
+        scrollable(order_col).height(Length::Fixed(110.0)),
+        horizontal_rule(1),
+        checkbox("Utere nomine primi scrinii", use_first_name)
+            .on_toggle(Message::MergeFoldersUseFirstNameToggled)
+            .size(15)
+            .text_size(13),
+    ]
+    .spacing(8)
+    .width(Length::FillPortion(6));
+
+    if !use_first_name {
+        right_pane = right_pane
+            .push(field_label("NOMEN SCRINII NOVI", p))
+            .push(
+                text_input("Ex. Corpus Graecum", custom_name)
+                    .on_input(Message::MergeFoldersCustomNameChanged)
+                    .padding(8)
+                    .style(input_style(p)),
+            );
+    }
+
+    if let Some(err) = error {
+        right_pane = right_pane.push(
+            text(format!("⚠ {err}"))
+                .font(SANS_SEMIBOLD)
+                .size(12)
+                .color(p.danger),
+        );
+    }
+
+    let can_merge = !is_busy && selected_folder_ids.len() >= 2;
+    let footer = modal_footer("Fondere", Message::SubmitMergeFolders, can_merge, p);
+
+    container(column![
+        header,
+        horizontal_rule(1),
+        container(row![left_pane, right_pane].spacing(20)).padding(20),
+        horizontal_rule(1),
+        footer
+    ])
+    .width(Length::Fixed(680.0))
     .style(card_style(p, 12.0))
     .into()
 }

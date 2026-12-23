@@ -1,13 +1,17 @@
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{params, Connection, OptionalExtension};
+use uuid::Uuid;
 
 use crate::error::{MagisterError, Result};
 use crate::leitner::LeitnerState;
-use crate::models::{Paragraph, TextDocument, TextSummary, WeeklyPlannerState};
+use crate::models::{
+    LibraryEntryId, Paragraph, TextDocument, TextFolder, TextSummary, WeeklyPlannerState,
+};
 use crate::storage::StorageBackend;
 
 const PLANNER_KEY: &str = "user_planner";
@@ -16,7 +20,8 @@ const PLANNER_KEY: &str = "user_planner";
 /// - `0` : ancienne base non versionnée (`v0.1.0` / `v0.2.0` initial)
 /// - `1` : schéma fondamental (`texts`, `planner`, `leitner_progress`)
 /// - `2` : ajout de `seeded_items` (suivi idempotent du corpus officiel) et `app_metadata` + index langue
-pub const CURRENT_SCHEMA_VERSION: u32 = 2;
+/// - `3` : ajout de `folders` (*Scrinia*), `texts.folderId` et `texts.sortOrder`
+pub const CURRENT_SCHEMA_VERSION: u32 = 3;
 
 /// Nombre maximal de sauvegardes pré-migration conservées dans `backups/`.
 pub const MAX_MIGRATION_BACKUPS: usize = 5;
@@ -215,22 +220,173 @@ fn apply_migrations(conn: &mut Connection, start_version: u32) -> Result<()> {
             PRAGMA user_version = 2;",
         )?;
         tx.commit()?;
+        ver = 2;
+    }
+
+    if ver < 3 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS folders (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                sortOrder INTEGER NOT NULL DEFAULT 0
+            );
+            ALTER TABLE texts ADD COLUMN folderId TEXT REFERENCES folders(id) ON DELETE SET NULL;
+            ALTER TABLE texts ADD COLUMN sortOrder INTEGER NOT NULL DEFAULT 0;
+            CREATE INDEX IF NOT EXISTS idx_texts_folder_order ON texts(folderId, sortOrder);
+            CREATE INDEX IF NOT EXISTS idx_folders_order ON folders(sortOrder);
+            UPDATE texts
+            SET sortOrder = (
+                SELECT COUNT(*) FROM texts AS t2 WHERE t2.rowid < texts.rowid
+            );
+            PRAGMA user_version = 3;",
+        )?;
+        tx.commit()?;
     }
 
     Ok(())
+}
+
+fn next_top_level_sort_order(conn: &Connection) -> Result<i64> {
+    let max_folder: Option<i64> =
+        conn.query_row("SELECT MAX(sortOrder) FROM folders", [], |r| r.get(0))?;
+    let max_root_text: Option<i64> = conn.query_row(
+        "SELECT MAX(sortOrder) FROM texts WHERE folderId IS NULL",
+        [],
+        |r| r.get(0),
+    )?;
+    let max_any = match (max_folder, max_root_text) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
+    };
+    Ok(max_any.map(|m| m + 1).unwrap_or(0))
+}
+
+fn next_folder_text_sort_order(conn: &Connection, folder_id: &str) -> Result<i64> {
+    let max_order: Option<i64> = conn.query_row(
+        "SELECT MAX(sortOrder) FROM texts WHERE folderId = ?1",
+        params![folder_id],
+        |r| r.get(0),
+    )?;
+    Ok(max_order.map(|m| m + 1).unwrap_or(0))
+}
+
+fn read_top_level_entries_tx(conn: &Connection) -> Result<Vec<LibraryEntryId>> {
+    let mut entries: Vec<(i64, u8, String, LibraryEntryId)> = Vec::new();
+    {
+        let mut stmt = conn.prepare("SELECT id, sortOrder FROM folders")?;
+        let rows = stmt.query_map([], |row| {
+            let id: String = row.get(0)?;
+            let ord: i64 = row.get(1)?;
+            Ok((id, ord))
+        })?;
+        for r in rows {
+            let (id, ord) = r?;
+            entries.push((ord, 0, id.clone(), LibraryEntryId::Folder(id)));
+        }
+    }
+    {
+        let mut stmt = conn.prepare(
+            "SELECT t.id, t.sortOrder
+             FROM texts t
+             LEFT JOIN folders f ON t.folderId = f.id
+             WHERE t.folderId IS NULL OR f.id IS NULL",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let id: String = row.get(0)?;
+            let ord: i64 = row.get(1)?;
+            Ok((id, ord))
+        })?;
+        for r in rows {
+            let (id, ord) = r?;
+            entries.push((ord, 1, id.clone(), LibraryEntryId::Text(id)));
+        }
+    }
+    entries.sort_by(|a, b| (a.0, a.1, a.2.as_str()).cmp(&(b.0, b.1, b.2.as_str())));
+    Ok(entries.into_iter().map(|(_, _, _, e)| e).collect())
+}
+
+fn read_folder_text_ids_tx(conn: &Connection, folder_id: &str) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare(
+        "SELECT id FROM texts WHERE folderId = ?1 ORDER BY sortOrder ASC, id ASC",
+    )?;
+    let rows = stmt.query_map(params![folder_id], |row| row.get::<_, String>(0))?;
+    let mut ids = Vec::new();
+    for r in rows {
+        ids.push(r?);
+    }
+    Ok(ids)
+}
+
+fn write_top_level_order_tx(conn: &Connection, entries: &[LibraryEntryId]) -> Result<()> {
+    let mut seen: HashSet<LibraryEntryId> = HashSet::new();
+    let mut order = 0_i64;
+    for entry in entries {
+        if !seen.insert(entry.clone()) {
+            continue;
+        }
+        match entry {
+            LibraryEntryId::Folder(fid) => {
+                conn.execute(
+                    "UPDATE folders SET sortOrder = ?1 WHERE id = ?2",
+                    params![order, fid],
+                )?;
+            }
+            LibraryEntryId::Text(tid) => {
+                conn.execute(
+                    "UPDATE texts SET folderId = NULL, sortOrder = ?1 WHERE id = ?2",
+                    params![order, tid],
+                )?;
+            }
+        }
+        order += 1;
+    }
+    Ok(())
+}
+
+fn write_folder_order_tx(conn: &Connection, folder_id: &str, text_ids: &[String]) -> Result<()> {
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut order = 0_i64;
+    for tid in text_ids {
+        if !seen.insert(tid.as_str()) {
+            continue;
+        }
+        conn.execute(
+            "UPDATE texts SET folderId = ?1, sortOrder = ?2 WHERE id = ?3",
+            params![folder_id, order, tid],
+        )?;
+        order += 1;
+    }
+    Ok(())
+}
+
+fn dedup_preserve_order(ids: &[String]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for id in ids {
+        if seen.insert(id.as_str()) {
+            out.push(id.clone());
+        }
+    }
+    out
 }
 
 impl StorageBackend for SqliteStorage {
     fn list_texts(&self) -> Result<Vec<TextSummary>> {
         let conn = self.lock_conn()?;
         let mut stmt = conn.prepare(
-            "SELECT id, title, author, sourceLanguage, targetLanguage, hasInterlinear, wordCount
-             FROM texts",
+            "SELECT id, title, author, sourceLanguage, targetLanguage, hasInterlinear, wordCount, folderId, sortOrder
+             FROM texts
+             ORDER BY sortOrder ASC, id ASC",
         )?;
 
         let rows = stmt.query_map([], |row| {
             let has_interlinear_int: i64 = row.get(5).unwrap_or(0);
             let word_count_int: i64 = row.get(6).unwrap_or(0);
+            let folder_id: Option<String> = row.get(7).unwrap_or(None);
+            let sort_order: i64 = row.get(8).unwrap_or(0);
             Ok(TextSummary {
                 id: row.get(0)?,
                 title: row.get(1)?,
@@ -243,6 +399,8 @@ impl StorageBackend for SqliteStorage {
                     .unwrap_or_else(|| "lat".to_string()),
                 has_interlinear: has_interlinear_int != 0,
                 word_count: word_count_int.max(0) as usize,
+                folder_id,
+                sort_order,
             })
         })?;
 
@@ -256,9 +414,11 @@ impl StorageBackend for SqliteStorage {
     fn get_text(&self, id: &str) -> Result<Option<TextDocument>> {
         let conn = self.lock_conn()?;
         let mut stmt = conn.prepare(
-            "SELECT id, title, author, sourceLanguage, targetLanguage, hasInterlinear, wordCount, content
-             FROM texts
-             WHERE id = ?1",
+            "SELECT t.id, t.title, t.author, t.sourceLanguage, t.targetLanguage,
+                    t.hasInterlinear, t.wordCount, t.content, t.folderId, t.sortOrder, f.name
+             FROM texts t
+             LEFT JOIN folders f ON t.folderId = f.id
+             WHERE t.id = ?1",
         )?;
 
         let maybe_raw = stmt
@@ -266,6 +426,9 @@ impl StorageBackend for SqliteStorage {
                 let has_interlinear_int: i64 = row.get(5).unwrap_or(0);
                 let word_count_int: i64 = row.get(6).unwrap_or(0);
                 let raw_content: String = row.get(7)?;
+                let folder_id: Option<String> = row.get(8).unwrap_or(None);
+                let sort_order: i64 = row.get(9).unwrap_or(0);
+                let folder_name: Option<String> = row.get(10).unwrap_or(None);
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,
@@ -277,6 +440,9 @@ impl StorageBackend for SqliteStorage {
                     has_interlinear_int != 0,
                     word_count_int.max(0) as usize,
                     raw_content,
+                    folder_id,
+                    sort_order,
+                    folder_name,
                 ))
             })
             .optional()?;
@@ -290,6 +456,9 @@ impl StorageBackend for SqliteStorage {
             has_interlinear,
             word_count,
             raw_content,
+            folder_id,
+            sort_order,
+            folder_name,
         )) = maybe_raw
         else {
             return Ok(None);
@@ -309,6 +478,9 @@ impl StorageBackend for SqliteStorage {
             target_language,
             has_interlinear,
             word_count,
+            folder_id,
+            folder: folder_name,
+            sort_order: Some(sort_order),
             content: paragraphs,
         }))
     }
@@ -319,9 +491,30 @@ impl StorageBackend for SqliteStorage {
         let serialized_content = serde_json::to_string(&normalized.content)?;
 
         let conn = self.lock_conn()?;
+        let existing: Option<(Option<String>, i64)> = conn
+            .query_row(
+                "SELECT folderId, sortOrder FROM texts WHERE id = ?1",
+                params![normalized.id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+
+        let effective_sort_order = match normalized.sort_order {
+            Some(explicit) => explicit,
+            None => match existing {
+                Some((ref prev_folder, prev_order)) if prev_folder == &normalized.folder_id => {
+                    prev_order
+                }
+                _ => match normalized.folder_id.as_deref() {
+                    Some(fid) => next_folder_text_sort_order(&conn, fid)?,
+                    None => next_top_level_sort_order(&conn)?,
+                },
+            },
+        };
+
         conn.execute(
-            "INSERT INTO texts (id, title, author, sourceLanguage, targetLanguage, hasInterlinear, wordCount, content)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+            "INSERT INTO texts (id, title, author, sourceLanguage, targetLanguage, hasInterlinear, wordCount, content, folderId, sortOrder)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
              ON CONFLICT(id) DO UPDATE SET
                title = excluded.title,
                author = excluded.author,
@@ -329,7 +522,9 @@ impl StorageBackend for SqliteStorage {
                targetLanguage = excluded.targetLanguage,
                hasInterlinear = excluded.hasInterlinear,
                wordCount = excluded.wordCount,
-               content = excluded.content",
+               content = excluded.content,
+               folderId = excluded.folderId,
+               sortOrder = excluded.sortOrder",
             params![
                 normalized.id,
                 normalized.title,
@@ -339,6 +534,8 @@ impl StorageBackend for SqliteStorage {
                 i64::from(normalized.has_interlinear),
                 normalized.word_count as i64,
                 serialized_content,
+                normalized.folder_id,
+                effective_sort_order,
             ],
         )?;
         Ok(())
@@ -348,6 +545,298 @@ impl StorageBackend for SqliteStorage {
         let conn = self.lock_conn()?;
         let affected = conn.execute("DELETE FROM texts WHERE id = ?1", params![id])?;
         Ok(affected > 0)
+    }
+
+    fn list_folders(&self) -> Result<Vec<TextFolder>> {
+        let conn = self.lock_conn()?;
+        let mut stmt =
+            conn.prepare("SELECT id, name, sortOrder FROM folders ORDER BY sortOrder ASC, id ASC")?;
+        let rows = stmt.query_map([], |row| {
+            Ok(TextFolder {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                sort_order: row.get(2).unwrap_or(0),
+            })
+        })?;
+        let mut out = Vec::new();
+        for item in rows {
+            out.push(item?);
+        }
+        Ok(out)
+    }
+
+    fn create_folder(&self, name: &str) -> Result<TextFolder> {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Err(MagisterError::Validation(
+                "Nomen scrinii vacuum esse non potest.".to_string(),
+            ));
+        }
+        let conn = self.lock_conn()?;
+        let sort_order = next_top_level_sort_order(&conn)?;
+        let folder = TextFolder {
+            id: Uuid::new_v4().to_string(),
+            name: trimmed.to_string(),
+            sort_order,
+        };
+        conn.execute(
+            "INSERT INTO folders (id, name, sortOrder) VALUES (?1, ?2, ?3)",
+            params![folder.id, folder.name, folder.sort_order],
+        )?;
+        Ok(folder)
+    }
+
+    fn rename_folder(&self, folder_id: &str, new_name: &str) -> Result<TextFolder> {
+        let trimmed = new_name.trim();
+        if trimmed.is_empty() {
+            return Err(MagisterError::Validation(
+                "Nomen scrinii vacuum esse non potest.".to_string(),
+            ));
+        }
+        let conn = self.lock_conn()?;
+        let affected = conn.execute(
+            "UPDATE folders SET name = ?1 WHERE id = ?2",
+            params![trimmed, folder_id],
+        )?;
+        if affected == 0 {
+            return Err(MagisterError::NotFound(folder_id.to_string()));
+        }
+        let sort_order: i64 = conn.query_row(
+            "SELECT sortOrder FROM folders WHERE id = ?1",
+            params![folder_id],
+            |r| r.get(0),
+        )?;
+        Ok(TextFolder {
+            id: folder_id.to_string(),
+            name: trimmed.to_string(),
+            sort_order,
+        })
+    }
+
+    fn delete_folder(&self, folder_id: &str) -> Result<bool> {
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction()?;
+
+        let exists: Option<i64> = tx
+            .query_row(
+                "SELECT 1 FROM folders WHERE id = ?1",
+                params![folder_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if exists.is_none() {
+            return Ok(false);
+        }
+
+        let children = read_folder_text_ids_tx(&tx, folder_id)?;
+        let top_level = read_top_level_entries_tx(&tx)?;
+        let mut rebuilt: Vec<LibraryEntryId> =
+            Vec::with_capacity(top_level.len() + children.len());
+        for entry in top_level {
+            if matches!(&entry, LibraryEntryId::Folder(fid) if fid == folder_id) {
+                for child_id in &children {
+                    rebuilt.push(LibraryEntryId::Text(child_id.clone()));
+                }
+            } else {
+                rebuilt.push(entry);
+            }
+        }
+
+        tx.execute(
+            "UPDATE texts SET folderId = NULL WHERE folderId = ?1",
+            params![folder_id],
+        )?;
+        tx.execute("DELETE FROM folders WHERE id = ?1", params![folder_id])?;
+        write_top_level_order_tx(&tx, &rebuilt)?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    fn move_text_to_folder(
+        &self,
+        text_id: &str,
+        target_folder_id: Option<&str>,
+        target_index: Option<usize>,
+    ) -> Result<()> {
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction()?;
+
+        let prev_folder: Option<String> = tx
+            .query_row(
+                "SELECT folderId FROM texts WHERE id = ?1",
+                params![text_id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| MagisterError::NotFound(text_id.to_string()))?;
+
+        if let Some(target_fid) = target_folder_id {
+            let folder_exists: Option<i64> = tx
+                .query_row(
+                    "SELECT 1 FROM folders WHERE id = ?1",
+                    params![target_fid],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if folder_exists.is_none() {
+                return Err(MagisterError::NotFound(target_fid.to_string()));
+            }
+        }
+
+        let target_norm = target_folder_id.map(ToOwned::to_owned);
+        match target_folder_id {
+            Some(target_fid) => {
+                let mut ids = read_folder_text_ids_tx(&tx, target_fid)?;
+                ids.retain(|id| id != text_id);
+                let pos = target_index.unwrap_or(ids.len()).min(ids.len());
+                ids.insert(pos, text_id.to_string());
+                write_folder_order_tx(&tx, target_fid, &ids)?;
+            }
+            None => {
+                let mut entries = read_top_level_entries_tx(&tx)?;
+                entries.retain(|e| !matches!(e, LibraryEntryId::Text(id) if id == text_id));
+                let pos = target_index.unwrap_or(entries.len()).min(entries.len());
+                entries.insert(pos, LibraryEntryId::Text(text_id.to_string()));
+                write_top_level_order_tx(&tx, &entries)?;
+            }
+        }
+
+        if prev_folder != target_norm {
+            match prev_folder.as_deref() {
+                Some(old_fid) => {
+                    let old_ids = read_folder_text_ids_tx(&tx, old_fid)?;
+                    write_folder_order_tx(&tx, old_fid, &old_ids)?;
+                }
+                None => {
+                    let top = read_top_level_entries_tx(&tx)?;
+                    write_top_level_order_tx(&tx, &top)?;
+                }
+            }
+        }
+
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn reorder_top_level(&self, ordered_entries: &[LibraryEntryId]) -> Result<()> {
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction()?;
+        let current = read_top_level_entries_tx(&tx)?;
+        let current_set: HashSet<&LibraryEntryId> = current.iter().collect();
+
+        let mut final_order: Vec<LibraryEntryId> = Vec::with_capacity(current.len());
+        let mut seen: HashSet<LibraryEntryId> = HashSet::new();
+        for entry in ordered_entries {
+            if current_set.contains(entry) && seen.insert(entry.clone()) {
+                final_order.push(entry.clone());
+            }
+        }
+        for entry in current {
+            if seen.insert(entry.clone()) {
+                final_order.push(entry);
+            }
+        }
+
+        write_top_level_order_tx(&tx, &final_order)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn reorder_folder_texts(&self, folder_id: &str, ordered_text_ids: &[String]) -> Result<()> {
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction()?;
+
+        let exists: Option<i64> = tx
+            .query_row(
+                "SELECT 1 FROM folders WHERE id = ?1",
+                params![folder_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if exists.is_none() {
+            return Err(MagisterError::NotFound(folder_id.to_string()));
+        }
+
+        let current = read_folder_text_ids_tx(&tx, folder_id)?;
+        let current_set: HashSet<&str> = current.iter().map(String::as_str).collect();
+
+        let mut final_ids: Vec<String> = Vec::with_capacity(current.len());
+        let mut seen: HashSet<&str> = HashSet::new();
+        for tid in ordered_text_ids {
+            if current_set.contains(tid.as_str()) && seen.insert(tid.as_str()) {
+                final_ids.push(tid.clone());
+            }
+        }
+        for tid in &current {
+            if seen.insert(tid.as_str()) {
+                final_ids.push(tid.clone());
+            }
+        }
+
+        write_folder_order_tx(&tx, folder_id, &final_ids)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn merge_folders(&self, folder_ids: &[String], custom_name: Option<&str>) -> Result<TextFolder> {
+        let unique_ids = dedup_preserve_order(folder_ids);
+        if unique_ids.len() < 2 {
+            return Err(MagisterError::Validation(
+                "Duo vel plura scrinia eligendi sunt ad fusionem.".to_string(),
+            ));
+        }
+
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction()?;
+
+        let mut first_folder: Option<TextFolder> = None;
+        let mut merged_text_ids: Vec<String> = Vec::new();
+        for (idx, fid) in unique_ids.iter().enumerate() {
+            let folder: TextFolder = tx
+                .query_row(
+                    "SELECT id, name, sortOrder FROM folders WHERE id = ?1",
+                    params![fid],
+                    |row| {
+                        Ok(TextFolder {
+                            id: row.get(0)?,
+                            name: row.get(1)?,
+                            sort_order: row.get(2).unwrap_or(0),
+                        })
+                    },
+                )
+                .optional()?
+                .ok_or_else(|| MagisterError::NotFound(fid.clone()))?;
+            if idx == 0 {
+                first_folder = Some(folder);
+            }
+            let ids = read_folder_text_ids_tx(&tx, fid)?;
+            merged_text_ids.extend(ids);
+        }
+
+        let mut target = first_folder.expect("at least 2 folders");
+        if let Some(new_name) = custom_name.map(str::trim).filter(|s| !s.is_empty()) {
+            tx.execute(
+                "UPDATE folders SET name = ?1 WHERE id = ?2",
+                params![new_name, target.id],
+            )?;
+            target.name = new_name.to_string();
+        }
+
+        write_folder_order_tx(&tx, &target.id, &merged_text_ids)?;
+        for src_id in &unique_ids[1..] {
+            tx.execute("DELETE FROM folders WHERE id = ?1", params![src_id])?;
+        }
+
+        let top = read_top_level_entries_tx(&tx)?;
+        write_top_level_order_tx(&tx, &top)?;
+        target.sort_order = tx.query_row(
+            "SELECT sortOrder FROM folders WHERE id = ?1",
+            params![target.id],
+            |r| r.get(0),
+        )?;
+
+        tx.commit()?;
+        Ok(target)
     }
 
     fn get_planner(&self) -> Result<WeeklyPlannerState> {

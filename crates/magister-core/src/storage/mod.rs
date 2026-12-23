@@ -8,7 +8,9 @@ use serde_json::Value;
 
 use crate::error::{MagisterError, Result};
 use crate::leitner::LeitnerState;
-use crate::models::{TextDocument, TextSummary, WeeklyPlannerState};
+use crate::models::{
+    LibraryEntryId, TextDocument, TextFolder, TextSummary, WeeklyPlannerState,
+};
 use crate::paths::AppStorageLayout;
 use crate::storage::json_fs::JsonFileStorage;
 use crate::storage::sqlite::SqliteStorage;
@@ -37,6 +39,66 @@ pub trait StorageBackend: Send + Sync {
     fn get_text(&self, id: &str) -> Result<Option<TextDocument>>;
     fn save_text(&self, doc: &TextDocument) -> Result<()>;
     fn delete_text(&self, id: &str) -> Result<bool>;
+
+    fn list_folders(&self) -> Result<Vec<TextFolder>>;
+    fn create_folder(&self, name: &str) -> Result<TextFolder>;
+    fn rename_folder(&self, folder_id: &str, new_name: &str) -> Result<TextFolder>;
+    fn delete_folder(&self, folder_id: &str) -> Result<bool>;
+    fn move_text_to_folder(
+        &self,
+        text_id: &str,
+        target_folder_id: Option<&str>,
+        target_index: Option<usize>,
+    ) -> Result<()>;
+    fn reorder_top_level(&self, ordered_entries: &[LibraryEntryId]) -> Result<()>;
+    fn reorder_folder_texts(&self, folder_id: &str, ordered_text_ids: &[String]) -> Result<()>;
+    fn merge_folders(&self, folder_ids: &[String], custom_name: Option<&str>) -> Result<TextFolder>;
+
+    /// Importe un document en résolvant automatiquement son dossier cible (`folder` par nom
+    /// avec correspondance insensible à la casse Unicode après trim, ou `folder_id` existant).
+    /// Si `folder` est renseigné et qu'aucun dossier portant ce nom n'existe, il est créé automatiquement.
+    fn import_text_document(&self, doc: &TextDocument) -> Result<TextDocument> {
+        let mut prepared = doc.clone();
+        prepared.normalize(None);
+
+        let folders = self.list_folders()?;
+        if let Some(folder_name) = prepared
+            .folder
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+        {
+            let target_lower = folder_name.to_lowercase();
+            let matching_by_id = prepared.folder_id.as_deref().and_then(|fid| {
+                folders
+                    .iter()
+                    .find(|f| f.id == fid && f.name.trim().to_lowercase() == target_lower)
+            });
+            let existing = matching_by_id.or_else(|| {
+                folders
+                    .iter()
+                    .find(|f| f.name.trim().to_lowercase() == target_lower)
+            });
+
+            let resolved_folder = match existing {
+                Some(f) => f.clone(),
+                None => self.create_folder(&folder_name)?,
+            };
+            prepared.folder_id = Some(resolved_folder.id);
+            prepared.folder = Some(resolved_folder.name);
+        } else if let Some(fid) = prepared.folder_id.as_deref() {
+            if let Some(existing) = folders.iter().find(|f| f.id == fid) {
+                prepared.folder = Some(existing.name.clone());
+            } else {
+                prepared.folder_id = None;
+                prepared.folder = None;
+            }
+        }
+
+        self.save_text(&prepared)?;
+        Ok(self.get_text(&prepared.id)?.unwrap_or(prepared))
+    }
 
     fn update_text_meta(
         &self,
@@ -236,7 +298,7 @@ impl DualStorage {
                 doc.normalize(stem);
 
                 if self.get_text(&doc.id)?.is_none() {
-                    self.save_text(&doc)?;
+                    self.import_text_document(&doc)?;
                     let _ = self.mark_seeded_item(&doc.id);
                     report.imported_from_scan += 1;
                 }
@@ -302,6 +364,69 @@ impl StorageBackend for DualStorage {
             }
         }
         self.json_fallback.delete_text(id)
+    }
+
+    fn list_folders(&self) -> Result<Vec<TextFolder>> {
+        if let Some(sqlite) = &self.sqlite {
+            return sqlite.list_folders();
+        }
+        self.json_fallback.list_folders()
+    }
+
+    fn create_folder(&self, name: &str) -> Result<TextFolder> {
+        if let Some(sqlite) = &self.sqlite {
+            return sqlite.create_folder(name);
+        }
+        self.json_fallback.create_folder(name)
+    }
+
+    fn rename_folder(&self, folder_id: &str, new_name: &str) -> Result<TextFolder> {
+        if let Some(sqlite) = &self.sqlite {
+            return sqlite.rename_folder(folder_id, new_name);
+        }
+        self.json_fallback.rename_folder(folder_id, new_name)
+    }
+
+    fn delete_folder(&self, folder_id: &str) -> Result<bool> {
+        if let Some(sqlite) = &self.sqlite {
+            return sqlite.delete_folder(folder_id);
+        }
+        self.json_fallback.delete_folder(folder_id)
+    }
+
+    fn move_text_to_folder(
+        &self,
+        text_id: &str,
+        target_folder_id: Option<&str>,
+        target_index: Option<usize>,
+    ) -> Result<()> {
+        if let Some(sqlite) = &self.sqlite {
+            return sqlite.move_text_to_folder(text_id, target_folder_id, target_index);
+        }
+        self.json_fallback
+            .move_text_to_folder(text_id, target_folder_id, target_index)
+    }
+
+    fn reorder_top_level(&self, ordered_entries: &[LibraryEntryId]) -> Result<()> {
+        if let Some(sqlite) = &self.sqlite {
+            return sqlite.reorder_top_level(ordered_entries);
+        }
+        self.json_fallback.reorder_top_level(ordered_entries)
+    }
+
+    fn reorder_folder_texts(&self, folder_id: &str, ordered_text_ids: &[String]) -> Result<()> {
+        if let Some(sqlite) = &self.sqlite {
+            return sqlite.reorder_folder_texts(folder_id, ordered_text_ids);
+        }
+        self.json_fallback
+            .reorder_folder_texts(folder_id, ordered_text_ids)
+    }
+
+    fn merge_folders(&self, folder_ids: &[String], custom_name: Option<&str>) -> Result<TextFolder> {
+        if let Some(sqlite) = &self.sqlite {
+            return sqlite.merge_folders(folder_ids, custom_name);
+        }
+        self.json_fallback.merge_folders(folder_ids, custom_name)
     }
 
     fn get_planner(&self) -> Result<WeeklyPlannerState> {
