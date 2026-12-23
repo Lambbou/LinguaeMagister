@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use iced::widget::{
@@ -7,7 +8,10 @@ use iced::widget::{
 use iced::{Alignment, Background, Element, Length};
 
 use magister_core::languages::get_language_label;
-use magister_core::{AppStorageLayout, TextFolder, TextSummary, UpdateInfo, APP_VERSION};
+use magister_core::{
+    build_library_tree, AppStorageLayout, TextFolder, TextSummary, TopLevelEntry, UpdateInfo,
+    APP_VERSION,
+};
 
 use crate::state::{ActiveModal, FolderChoice, ImportMode, LanguageChoice};
 use crate::theme::{
@@ -48,6 +52,8 @@ pub fn view_active_modal<'a>(props: ModalViewProps<'a>) -> Option<Element<'a, Me
             json_detected_title,
             selected_zip_path,
             zip_preview,
+            zip_folder_by_id,
+            zip_detected_folders,
             overwrite_existing,
             selected_image_paths,
             api_key_override,
@@ -65,6 +71,8 @@ pub fn view_active_modal<'a>(props: ModalViewProps<'a>) -> Option<Element<'a, Me
             json_detected_title.as_deref(),
             selected_zip_path.as_deref(),
             zip_preview,
+            zip_folder_by_id,
+            zip_detected_folders,
             *overwrite_existing,
             props.texts,
             selected_image_paths,
@@ -80,6 +88,7 @@ pub fn view_active_modal<'a>(props: ModalViewProps<'a>) -> Option<Element<'a, Me
             selected_ids,
             error,
         } => view_export_modal(
+            props.folders,
             props.texts,
             props.selected_text_id,
             selected_ids,
@@ -204,6 +213,8 @@ fn view_import_modal<'a>(
     json_detected_title: Option<&'a str>,
     selected_zip_path: Option<&'a Path>,
     zip_preview: &'a [TextSummary],
+    zip_folder_by_id: &'a BTreeMap<String, String>,
+    zip_detected_folders: &'a [String],
     overwrite_existing: bool,
     existing_texts: &'a [TextSummary],
     selected_image_paths: &'a [std::path::PathBuf],
@@ -466,21 +477,64 @@ fn view_import_modal<'a>(
                 );
 
             if !zip_preview.is_empty() {
+                if !zip_detected_folders.is_empty() {
+                    let parts: Vec<String> = zip_detected_folders
+                        .iter()
+                        .map(|name| {
+                            let exists = folders.iter().any(|f| {
+                                f.name.trim().to_lowercase() == name.trim().to_lowercase()
+                            });
+                            if exists {
+                                format!("{name} (exstat)")
+                            } else {
+                                format!("{name} (novum)")
+                            }
+                        })
+                        .collect();
+                    body = body.push(
+                        container(
+                            text(format!("▤ Scrinia in archivo : {}", parts.join(", ")))
+                                .font(SANS_SEMIBOLD)
+                                .size(11)
+                                .color(p.accent)
+                                .shaping(text::Shaping::Advanced),
+                        )
+                        .width(Length::Fill)
+                        .padding([6, 10])
+                        .style(badge_style(p, true)),
+                    );
+                }
+
                 let mut preview_col = column![].spacing(6).width(Length::Fill);
                 for item in zip_preview {
                     let already_present = existing_texts.iter().any(|t| t.id == item.id);
-                    let status_badge = container(
-                        text(if already_present {
-                            "IAM ADEST"
-                        } else {
-                            "NOVUS"
-                        })
-                        .font(SANS_SEMIBOLD)
-                        .size(10)
-                        .shaping(text::Shaping::Advanced),
-                    )
-                    .padding([2, 6])
-                    .style(badge_style(p, !already_present));
+                    let mut badges_row = row![].spacing(4).align_y(Alignment::Center);
+                    if let Some(folder_name) = zip_folder_by_id.get(&item.id) {
+                        badges_row = badges_row.push(
+                            container(
+                                text(format!("▤ {folder_name}"))
+                                    .font(SANS_SEMIBOLD)
+                                    .size(10)
+                                    .shaping(text::Shaping::Advanced),
+                            )
+                            .padding([2, 6])
+                            .style(badge_style(p, false)),
+                        );
+                    }
+                    badges_row = badges_row.push(
+                        container(
+                            text(if already_present {
+                                "IAM ADEST"
+                            } else {
+                                "NOVUS"
+                            })
+                            .font(SANS_SEMIBOLD)
+                            .size(10)
+                            .shaping(text::Shaping::Advanced),
+                        )
+                        .padding([2, 6])
+                        .style(badge_style(p, !already_present)),
+                    );
 
                     preview_col = preview_col.push(
                         row![
@@ -493,7 +547,7 @@ fn view_import_modal<'a>(
                             .color(p.text_main)
                             .width(Length::Fill)
                             .shaping(text::Shaping::Advanced),
-                            status_badge,
+                            badges_row,
                         ]
                         .spacing(8)
                         .align_y(Alignment::Center),
@@ -715,6 +769,7 @@ fn view_import_modal<'a>(
 }
 
 fn view_export_modal<'a>(
+    folders: &'a [TextFolder],
     texts: &'a [TextSummary],
     selected_text_id: Option<&'a str>,
     selected_ids: &'a [String],
@@ -780,8 +835,7 @@ fn view_export_modal<'a>(
         );
     }
 
-    let mut list_col = column![].spacing(8).width(Length::Fill);
-    for t in texts {
+    let render_text_row = |t: &'a TextSummary| -> Element<'a, Message> {
         let checked = selected_ids.contains(&t.id);
         let id_clone = t.id.clone();
 
@@ -808,7 +862,7 @@ fn view_export_modal<'a>(
             );
         }
 
-        let item_row = container(
+        container(
             row![
                 checkbox("", checked)
                     .on_toggle(move |val| Message::ToggleExportSelection(id_clone.clone(), val))
@@ -834,9 +888,80 @@ fn view_export_modal<'a>(
         )
         .width(Length::Fill)
         .padding([8, 12])
-        .style(card_style(p, 8.0));
+        .style(card_style(p, 8.0))
+        .into()
+    };
 
-        list_col = list_col.push(item_row);
+    let mut list_col = column![].spacing(8).width(Length::Fill);
+    for entry in build_library_tree(folders, texts) {
+        match entry {
+            TopLevelEntry::Text(t) => {
+                list_col = list_col.push(render_text_row(t));
+            }
+            TopLevelEntry::Folder {
+                folder,
+                texts: children,
+            } => {
+                if children.is_empty() {
+                    continue;
+                }
+                let selected_in_folder = children
+                    .iter()
+                    .filter(|t| selected_ids.contains(&t.id))
+                    .count();
+                let all_checked = selected_in_folder == children.len();
+                let fid_clone = folder.id.clone();
+
+                let folder_header = container(
+                    row![
+                        checkbox("", all_checked)
+                            .on_toggle(move |val| {
+                                Message::ToggleExportFolder(fid_clone.clone(), val)
+                            })
+                            .size(16),
+                        text("▤")
+                            .font(SANS_REGULAR)
+                            .size(13)
+                            .color(p.accent)
+                            .shaping(text::Shaping::Advanced),
+                        text(&folder.name)
+                            .font(SERIF_BOLD)
+                            .size(15)
+                            .color(p.text_main)
+                            .width(Length::Fill)
+                            .shaping(text::Shaping::Advanced),
+                        container(
+                            text(format!("{selected_in_folder} / {}", children.len()))
+                                .font(SANS_SEMIBOLD)
+                                .size(10)
+                                .shaping(text::Shaping::Advanced),
+                        )
+                        .padding([2, 6])
+                        .style(badge_style(p, selected_in_folder > 0)),
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+                )
+                .width(Length::Fill)
+                .padding([7, 10])
+                .style(badge_style(p, all_checked));
+
+                let mut folder_col = column![folder_header].spacing(6).width(Length::Fill);
+                for child in children {
+                    folder_col = folder_col.push(
+                        container(render_text_row(child))
+                            .width(Length::Fill)
+                            .padding(iced::Padding {
+                                top: 0.0,
+                                right: 0.0,
+                                bottom: 0.0,
+                                left: 22.0,
+                            }),
+                    );
+                }
+                list_col = list_col.push(folder_col);
+            }
+        }
     }
 
     let mut body = column![
@@ -847,7 +972,7 @@ fn view_export_modal<'a>(
             .padding(10)
             .style(badge_style(p, false)),
         text(
-            "Singuli textus selecti ut fasciculi JSON integri (cum glosis interlinearibus) intra unum archivum .zip servabuntur."
+            "Singuli textus selecti ut fasciculi JSON integri (cum scriniis et glosis interlinearibus) intra unum archivum .zip servabuntur."
         )
         .font(SANS_REGULAR)
         .size(12)
